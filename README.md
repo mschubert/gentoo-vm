@@ -87,6 +87,11 @@ gentoo-vm compact           # optional offline sparse rewrite; needs spare host 
 The `emerge`, `ebuild`, `eselect`, `pkgdev`, and `pkgcheck` wrappers execute commands over
 SSH in the running VM, preserve arguments and exit status, and support
 interactive terminal prompts. They report an error if the VM is stopped.
+Guest commands and `configure` connect directly over SSH and work even when a
+sandbox cannot see the host's QEMU process. VM management requires visibility of
+the recorded QEMU PID; if it cannot be verified, run management commands from the
+host terminal. After an unclean shutdown, remove a stale `vm/state/qemu.pid`
+only after confirming that QEMU has exited.
 
 When invoked inside a host repository, `ebuild`, `pkgdev` and `pkgcheck` run from
 the corresponding directory in `/var/db/repos/`. The `ebuild` wrapper also maps

@@ -1,6 +1,7 @@
 """Disk safety tests use tiny real qcow2 files; no VM or network required."""
 import importlib.util
 import json
+import os
 from pathlib import Path
 import subprocess
 import tempfile
@@ -68,6 +69,28 @@ class DiskSafety(unittest.TestCase):
             with patch.object(vm, "run", side_effect=AssertionError("must not touch a live disk")):
                 with self.assertRaisesRegex(RuntimeError, "Stop the VM"):
                     self.workspace.compact()
+
+    def test_management_refuses_unverifiable_pid_without_mutation(self):
+        self.workspace.image()
+        original = vm.digest(self.workspace.disk)
+        firmware = (self.root / "vm/OVMF_VARS.fd").read_bytes()
+        pidfile = self.state / "qemu.pid"
+        actions = [self.workspace.start, self.workspace.stop, lambda: self.workspace.stop(force=True),
+                   self.workspace.compact, self.workspace.setup]
+        for recorded in ("2147483647", "invalid", str(os.getpid())):
+            pidfile.write_text(recorded)
+            for action in actions:
+                with self.subTest(pid=recorded, action=action), \
+                     patch.object(vm, "run") as run, patch.object(vm.os, "kill") as kill, \
+                     patch.object(self.workspace, "ssh") as ssh:
+                    with self.assertRaisesRegex(RuntimeError, "host terminal"):
+                        action()
+                    run.assert_not_called()
+                    kill.assert_not_called()
+                    ssh.assert_not_called()
+                    self.assertEqual(pidfile.read_text(), recorded)
+        self.assertEqual(vm.digest(self.workspace.disk), original)
+        self.assertEqual((self.root / "vm/OVMF_VARS.fd").read_bytes(), firmware)
 
     def test_compact_preserves_guest_visible_disk_contents(self):
         self.workspace.image()

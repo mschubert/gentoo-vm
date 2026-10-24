@@ -204,14 +204,21 @@ class Workspace:
         temp.replace(self.disk)
 
     def pid(self):
+        pidfile = STATE / "qemu.pid"
         try:
-            pid = int((STATE / "qemu.pid").read_text())
+            recorded = pidfile.read_text().strip()
+        except FileNotFoundError:
+            return None
+        try:
+            pid = int(recorded)
             cmdline = Path(f"/proc/{pid}/cmdline").read_bytes().split(b"\0")
-            if b"gentoo-ebuild-dev" in cmdline and any(b"qemu-system" in arg for arg in cmdline[:1]):
+            if pid > 0 and b"gentoo-ebuild-dev" in cmdline and any(b"qemu-system" in arg for arg in cmdline[:1]):
                 return pid
-        except (FileNotFoundError, ValueError, ProcessLookupError):
+        except (OSError, ValueError):
             pass
-        return None
+        raise RuntimeError(
+            f"Cannot verify recorded QEMU PID {recorded!r}. Run VM management from the host terminal. "
+            f"If QEMU has exited, remove the stale PID file: {pidfile}")
 
     def qemu_args(self):
         args = ["qemu-system-x86_64", "-name", "gentoo-ebuild-dev", "-machine", "q35",
@@ -240,6 +247,7 @@ class Workspace:
         return str(value).replace(",", ",,")
 
     def start(self):
+        running = self.pid()
         if not self.disk.exists():
             raise RuntimeError("Disk missing; run bin/gentoo-vm setup")
         if not KEY.exists():
@@ -251,7 +259,6 @@ class Workspace:
             if repo_name.read_text().strip() != name:
                 raise RuntimeError(f"Wrong repository at {repo['resolved']}; expected {name}")
         self.ssh_config()
-        running = self.pid()
         if not running:
             (STATE / "qemu.pid").unlink(missing_ok=True)
             run(self.qemu_args())
@@ -297,8 +304,6 @@ class Workspace:
         return None
 
     def guest_command(self, command, arguments, cwd=None):
-        if not self.pid():
-            raise RuntimeError("VM is not running; start it with bin/gentoo-vm start")
         self.ssh_config()
         args = self.ssh_args()
         if command == "pkgdev":
@@ -376,8 +381,6 @@ class Workspace:
         return result
 
     def configure(self):
-        if not self.pid():
-            raise RuntimeError("VM is not running; start it with bin/gentoo-vm start")
         self.ssh_config()
         self.ssh("cloud-init status --wait")
         repos_conf = self.repository_configuration()
@@ -391,6 +394,7 @@ class Workspace:
         self.configure_git()
 
     def setup(self):
+        self.pid()
         self.download()
         self.key()
         self.seed()
@@ -435,8 +439,9 @@ class Workspace:
         temp.replace(self.disk)
 
     def status(self):
-        print(f"QEMU PID: {self.pid() or 'stopped'}")
-        if self.disk.exists() and not self.pid():
+        pid = self.pid()
+        print(f"QEMU PID: {pid or 'stopped'}")
+        if self.disk.exists() and not pid:
             run(["qemu-img", "info", self.disk])
 
     def refresh(self):

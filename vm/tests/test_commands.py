@@ -2,6 +2,7 @@
 import importlib.util
 from pathlib import Path
 import shlex
+import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -16,21 +17,22 @@ class GuestCommand(unittest.TestCase):
     def setUp(self):
         self.workspace = vm.Workspace.__new__(vm.Workspace)
 
-    def test_stopped_vm_fails_without_starting_or_connecting(self):
-        with patch.object(self.workspace, "pid", return_value=None), \
+    def test_ssh_failure_is_propagated_without_inspecting_or_starting_vm(self):
+        failure = subprocess.CalledProcessError(255, ["ssh"])
+        with patch.object(self.workspace, "pid", side_effect=AssertionError("must not inspect host processes")), \
              patch.object(self.workspace, "start") as start, \
-             patch.object(self.workspace, "ssh_config") as config, \
-             patch.object(vm, "run") as run:
-            with self.assertRaisesRegex(RuntimeError, "VM is not running"):
+             patch.object(self.workspace, "ssh_config"), \
+             patch.object(self.workspace, "ssh_args", return_value=["ssh", "gentoo-dev"]), \
+             patch.object(vm, "run", side_effect=failure):
+            with self.assertRaises(subprocess.CalledProcessError) as error:
                 self.workspace.guest_command("emerge", ["--pretend", "dev-lang/python"])
+            self.assertEqual(error.exception.returncode, 255)
             start.assert_not_called()
-            config.assert_not_called()
-            run.assert_not_called()
 
     def test_remote_shell_receives_literal_arguments(self):
         arguments = ["--pretend", "--usepkg-exclude", "a b", ">=dev-lang/python-3.14[ssl]",
                      "$(touch /tmp/should-not-exist)", "a; exit 1", ""]
-        with patch.object(self.workspace, "pid", return_value=123), \
+        with patch.object(self.workspace, "pid", side_effect=AssertionError("must not inspect host processes")), \
              patch.object(self.workspace, "ssh_config"), \
              patch.object(self.workspace, "ssh_args", side_effect=lambda: ["ssh", "gentoo-dev"]), \
              patch.object(vm.sys.stdin, "isatty", return_value=False), \
@@ -50,7 +52,7 @@ class GuestCommand(unittest.TestCase):
             cwd.mkdir(parents=True)
             self.workspace.repos = {"science": {"resolved": repo}}
             with patch.object(vm, "ROOT", Path(directory)), \
-                 patch.object(self.workspace, "pid", return_value=123), \
+                 patch.object(self.workspace, "pid", side_effect=AssertionError("must not inspect host processes")), \
                  patch.object(self.workspace, "ssh_config"), \
                  patch.object(self.workspace, "ssh_args", return_value=["ssh", "gentoo-dev"]), \
                  patch.object(vm.sys.stdin, "isatty", return_value=False), \
