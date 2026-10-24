@@ -17,6 +17,9 @@ SPEC.loader.exec_module(vm)
 class GuestCommand(unittest.TestCase):
     def setUp(self):
         self.workspace = vm.Workspace.__new__(vm.Workspace)
+        packages = patch.object(self.workspace, "prepare_packages")
+        self.prepare_packages = packages.start()
+        self.addCleanup(packages.stop)
 
     def test_stopped_vm_fails_without_starting_or_connecting(self):
         with patch.object(self.workspace, "pid", return_value=None), \
@@ -54,20 +57,31 @@ class GuestCommand(unittest.TestCase):
             self.workspace.guest_command("emerge", ["--ask", "dev-lang/python"])
             self.assertEqual(run.call_args.args[0][:3], ["ssh", "-t", "gentoo-dev"])
 
+    def test_sync_is_forwarded_to_real_emerge_without_rewriting_arguments(self):
+        with patch.object(self.workspace, "pid", return_value=123), \
+             patch.object(self.workspace, "ssh_config"), \
+             patch.object(self.workspace, "ssh_args", return_value=["ssh", "gentoo-dev"]), \
+             patch.object(vm.sys.stdin, "isatty", return_value=False), \
+             patch.object(vm, "run") as run:
+            self.workspace.guest_command("emerge", ["--sync", "science"])
+            self.prepare_packages.assert_called_once_with()
+            run.assert_called_once_with(["ssh", "gentoo-dev", "emerge --sync science"])
+
     def test_repository_directory_is_mapped_with_literal_spaces_and_quotes(self):
         with tempfile.TemporaryDirectory() as directory:
             repo = Path(directory) / "sci"
             cwd = repo / "sci-biology" / "package with 'quotes'"
             cwd.mkdir(parents=True)
             self.workspace.repos = {"science": {"resolved": repo}}
-            with patch.object(self.workspace, "pid", return_value=123), \
+            with patch.object(vm, "ROOT", Path(directory)), \
+                 patch.object(self.workspace, "pid", return_value=123), \
                  patch.object(self.workspace, "ssh_config"), \
                  patch.object(self.workspace, "ssh_args", return_value=["ssh", "gentoo-dev"]), \
                  patch.object(vm.sys.stdin, "isatty", return_value=False), \
                  patch.object(vm, "run") as run:
                 self.workspace.guest_command("pkgcheck", ["scan", "."], cwd=cwd)
                 self.assertEqual(shlex.split(run.call_args.args[0][-1]),
-                                 ["cd", "--", "/var/db/repos/science/sci-biology/package with 'quotes'",
+                                 ["cd", "--", "/var/db/repos/sci/sci-biology/package with 'quotes'",
                                   "&&", "exec", "pkgcheck", "scan", "."])
 
     def test_nonrepository_directory_does_not_change_remote_directory(self):

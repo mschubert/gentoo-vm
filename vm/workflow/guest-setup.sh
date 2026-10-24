@@ -1,11 +1,7 @@
 #!/bin/bash
 set -euo pipefail
 
-# vm.py configures repository mounts and the profile before installing packages.
-mkdir -p /etc/portage/sets
-install -m 644 /root/ebuild-dev-packages /etc/portage/sets/ebuild-dev
-# Preserve this set during emerge --depclean and @world updates.
-emerge --noreplace --getbinpkg @ebuild-dev
+# vm.py configures mounts/profile and refreshes the @ebuild-dev set first.
 emerge --update --deep --newuse --getbinpkg @ebuild-dev
 command -v clang
 command -v llvm-config

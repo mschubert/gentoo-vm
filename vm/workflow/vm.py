@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Unprivileged QEMU lifecycle and provisioning for the local ebuild workspace."""
 import argparse
+import configparser
 import fcntl
 import hashlib
 import json
@@ -47,6 +48,13 @@ def download(url, target):
     run(["curl", "-fsSL", "--retry", "3", "--continue-at", "-", "--output", target, url])
 
 
+def guest_repository(repo):
+    # Mirror paths so submodule gitdir/core.worktree references resolve in both
+    # the host and guest, including Portage's science repo in the sci directory.
+    relative = repo["resolved"].relative_to(ROOT)
+    return Path("/var/db/repos") / relative
+
+
 class Workspace:
     def __init__(self):
         self.config = yaml.safe_load((VM / "vm-config.yaml").read_text())
@@ -58,6 +66,8 @@ class Workspace:
             if not re.fullmatch(r"[a-zA-Z0-9_-]+", name):
                 raise ValueError(f"Invalid repository name: {name}")
             repo["resolved"] = (ROOT / repo["path"]).resolve()
+            if not repo["resolved"].is_relative_to(ROOT):
+                raise RuntimeError(f"Repository {name} must be a submodule inside {ROOT}")
 
     def download(self):
         if self.base.exists() and digest(self.base) == self.lock["sha256"]:
@@ -167,8 +177,11 @@ class Workspace:
                 "-drive", f"file={self.escape(self.config['firmware_code'])},if=pflash,format=raw,unit=0,readonly=on",
                 "-drive", f"file={self.escape(VM / 'OVMF_VARS.fd')},if=pflash,format=raw,unit=1"]
         for name, repo in self.repos.items():
-            args += ["-fsdev", f"local,id=repo_{name},path={self.escape(repo['resolved'])},security_model=none,readonly=on",
+            args += ["-fsdev", f"local,id=repo_{name},path={self.escape(repo['resolved'])},security_model=none",
                      "-device", f"virtio-9p-pci,fsdev=repo_{name},mount_tag=repo_{name}"]
+        if self.repos:
+            args += ["-fsdev", f"local,id=git_metadata,path={self.escape(ROOT / '.git/modules')},security_model=none",
+                     "-device", "virtio-9p-pci,fsdev=git_metadata,mount_tag=git_metadata"]
         return args
 
     @staticmethod
@@ -218,6 +231,8 @@ class Workspace:
         if not self.pid():
             raise RuntimeError("VM is not running; start it with bin/gentoo-vm start")
         self.ssh_config()
+        if command == "emerge":
+            self.prepare_packages()
         args = self.ssh_args()
         if sys.stdin.isatty() and sys.stdout.isatty():
             args.insert(1, "-t")
@@ -227,28 +242,51 @@ class Workspace:
             for name, repo in self.repos.items():
                 if directory.is_relative_to(repo["resolved"]):
                     relative = directory.relative_to(repo["resolved"])
-                    guest_directory = Path("/var/db/repos") / name / relative
+                    guest_directory = guest_repository(repo) / relative
                     remote = f"cd -- {shlex.quote(str(guest_directory))} && exec {remote}"
                     break
         run(args + [remote])
+
+    def prepare_packages(self):
+        self.upload((VM / "packages.txt").read_bytes(), "/root/ebuild-dev-packages")
+        self.upload((VM / "workflow/guest-packages.py").read_bytes(), "/root/ebuild-dev-packages.py")
+        self.ssh("python3 /root/ebuild-dev-packages.py")
+
+    def repository_configuration(self):
+        modules = configparser.ConfigParser(interpolation=None)
+        modules.read(ROOT / ".gitmodules")
+        urls = {section["path"]: section["url"] for section in modules.values() if "path" in section}
+        result = "[DEFAULT]\nmain-repo = gentoo\n\n"
+        # Native Portage Git sync must not reset development trees or create
+        # merge commits. Public GitHub fetches don't need host SSH credentials.
+        git_env = ("GIT_CONFIG_COUNT=2 GIT_CONFIG_KEY_0=merge.ff GIT_CONFIG_VALUE_0=only "
+                   "GIT_CONFIG_KEY_1=url.https://github.com/.insteadOf GIT_CONFIG_VALUE_1=git@github.com:")
+        for name, repo in self.repos.items():
+            relative = repo["resolved"].relative_to(ROOT).as_posix()
+            if relative not in urls:
+                raise RuntimeError(f"Repository {name} is not registered in .gitmodules")
+            result += (f"[{name}]\nlocation = {guest_repository(repo)}\n"
+                       f"sync-type = git\nsync-uri = {urls[relative]}\nauto-sync = yes\n"
+                       "sync-user = root\nvolatile = yes\nsync-depth = 0\n"
+                       f"sync-git-env = {git_env}\npriority = {0 if name == 'gentoo' else 50}\n\n")
+        return result
 
     def configure(self):
         if not self.pid():
             raise RuntimeError("VM is not running; start it with bin/gentoo-vm start")
         self.ssh_config()
         self.ssh("cloud-init status --wait")
-        repos_conf = "[DEFAULT]\nmain-repo = gentoo\n\n"
-        for name in self.repos:
-            repos_conf += f"[{name}]\nlocation = /var/db/repos/{name}\nauto-sync = no\npriority = {0 if name == 'gentoo' else 50}\n\n"
+        repos_conf = self.repository_configuration()
         self.upload(repos_conf.encode(), "/root/ebuild-dev-repos.conf")
-        self.upload(("\n".join(self.repos) + "\n").encode(), "/root/ebuild-dev-repositories")
+        mounts = "".join(f"{name}\t{guest_repository(repo)}\n" for name, repo in self.repos.items())
+        self.upload(mounts.encode(), "/root/ebuild-dev-repositories")
         self.upload((VM / "workflow/guest-configure.sh").read_bytes(), "/root/ebuild-dev-configure.sh")
         profile = self.config["profile"]
         self.ssh("bash /root/ebuild-dev-configure.sh " + shlex.quote(profile))
+        self.prepare_packages()
 
     def setup(self):
         self.start()
-        self.upload((VM / "packages.txt").read_bytes(), "/root/ebuild-dev-packages")
         self.upload((VM / "workflow/guest-setup.sh").read_bytes(), "/root/ebuild-dev-setup.sh")
         self.ssh("bash /root/ebuild-dev-setup.sh")
         write_json(STATE / "provisioned.json", {
@@ -259,14 +297,6 @@ class Workspace:
     def revisions(self):
         return {name: run(["git", "-C", repo["resolved"], "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
                 for name, repo in self.repos.items()}
-
-    def update(self):
-        self.start()
-        self.ssh("mkdir -p /etc/portage/sets")
-        self.upload((VM / "packages.txt").read_bytes(), "/etc/portage/sets/ebuild-dev")
-        self.ssh("emerge --update --deep --newuse --getbinpkg @ebuild-dev && fstrim -v /")
-        inventory = self.ssh("qlist -Iv 2>/dev/null || find /var/db/pkg -mindepth 2 -maxdepth 2 -type d", capture_output=True, text=True).stdout
-        write_json(STATE / "last-update.json", {"packages": inventory, "repositories": self.revisions()})
 
     def stop(self):
         if not self.pid():
@@ -316,7 +346,7 @@ class Workspace:
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=["download", "key", "seed", "image", "setup", "start", "configure", "stop", "update", "trim", "compact", "status", "refresh", *GUEST_COMMANDS])
+    parser.add_argument("action", choices=["download", "key", "seed", "image", "setup", "start", "configure", "stop", "trim", "compact", "status", "refresh", *GUEST_COMMANDS])
     parser.add_argument("arguments", nargs=argparse.REMAINDER, help="arguments passed to the guest command")
     args = parser.parse_args()
     if args.action not in GUEST_COMMANDS and args.arguments:

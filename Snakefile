@@ -34,9 +34,9 @@ rule image:
 
 rule setup:
     input:
-        "vm/state/image.ready", "vm/seed.img",
+        "vm/state/image.ready", "vm/seed.img", ".gitmodules",
         "vm/packages.txt", "vm/workflow/guest-setup.sh", "vm/workflow/guest-configure.sh",
-        "vm/workflow/vm.py", "vm/vm-config.yaml"
+        "vm/workflow/guest-packages.py", "vm/workflow/vm.py", "vm/vm-config.yaml"
     output: "vm/state/provisioned.json"
     shell: "{HELPER} setup"
 
@@ -56,7 +56,11 @@ rule status:
 
 rule update_packages:
     input: "vm/state/provisioned.json"
-    shell: "{HELPER} update"
+    shell: "./bin/emerge --update --deep --newuse --getbinpkg @ebuild-dev"
+
+rule sync:
+    input: "vm/state/provisioned.json"
+    shell: "./bin/emerge --sync"
 
 rule trim:
     input: "vm/state/provisioned.json"

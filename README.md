@@ -28,16 +28,26 @@ The private key is `vm/ssh/id_ed25519`; preserve it alongside the disk.
 The `gentoo`, `guru`, `sci`, and `mschubert` checkouts are Git submodules whose
 commits are recorded by the parent repository. Clone this workspace with
 `git clone --recurse-submodules`, or initialize them using the command above.
-The VM workflow requires the checkouts to exist and never clones, pulls, or
-resets them. The local `sci` directory has Portage repository name `science`.
+The VM workflow requires the checkouts to exist and does not clone them.
+The local `sci` directory has Portage repository name `science`.
 Each checkout is exported
-through QEMU 9p and mounted read-only at `/var/db/repos/{gentoo,guru,science,mschubert}`.
+through QEMU 9p and mounted read-write at `/var/db/repos/{gentoo,guru,sci,mschubert}`.
+Submodule Git metadata is shared at `/var/db/repos/.git/modules`, preserving
+the host's relative Git paths without sharing the parent repository's index.
 Host edits are immediately available; build directories, distfiles, binary
 packages and the installed package database live on the guest disk. Portage
-automatic repository syncing is disabled. Update/switch the host checkouts
-yourself; the VM never resets or pulls your working trees. To generate Manifests
-from the guest, copy the ebuild to a writable guest overlay first, or generate
-them using host tools.
+repository syncing uses Portage's native Git backend. `emerge --sync` fetches
+and fast-forwards the shared checkouts, so updates are also visible on the host.
+Repos are configured with `volatile = yes` and `sync-depth = 0`; Git merges are
+fast-forward-only. Sync does not hard-reset or clean development trees and
+reports conflicts/diverged history instead. Avoid simultaneous Git operations
+or syncing while an emerge build uses the repositories.
+
+Detached submodules get a `gentoo-vm` tracking branch at the same commit, without
+checking out or changing files. Existing branches and upstreams are retained.
+Public GitHub syncs use HTTPS without changing the host's remote URLs or sharing
+host SSH credentials. Writing manifests/commits through pkgdev now uses these
+same shared checkouts and metadata.
 
 After pulling inside a submodule, use `git add gentoo guru sci mschubert` in
 the parent repository to stage the updated commit pointers. Commit those
@@ -48,7 +58,9 @@ Common operations:
 
 ```sh
 snakemake --cores 1 start
-snakemake --cores 1 update_packages   # update every atom in vm/packages.txt and dependencies
+emerge --sync
+emerge --ask --update --deep --newuse --getbinpkg @world
+emerge --ask --update --deep --newuse --getbinpkg @ebuild-dev  # baseline packages only
 snakemake --cores 1 trim              # return guest free blocks to the host
 snakemake --cores 1 stop              # graceful shutdown
 snakemake --cores 1 compact           # optional offline sparse rewrite; needs spare host space
@@ -74,16 +86,29 @@ prompts. They report an error if the VM is stopped. Add this workspace's `bin/`
 directory to your `PATH` to invoke the wrappers by name.
 
 `eselect`, `pkgdev`, and `pkgcheck` are included in `vm/packages.txt`. Install
-new additions into an existing VM with `bin/gentoo-vm update` (or the Snakemake
-`update_packages` rule). Gentoo's [standard Git workflow](https://wiki.gentoo.org/wiki/Standard_git_workflow)
+new additions with `emerge --update @world` or `emerge --update @ebuild-dev`.
+The wrapper refreshes the package set and its membership in `@world` before
+forwarding the original emerge arguments unchanged, including `--sync`.
+`--sync` updates repository metadata; package installation remains a separate
+`--update` operation. The Snakemake `sync` and `update_packages` rules invoke
+`bin/emerge --sync` and `bin/emerge --update ... @ebuild-dev` respectively.
+There is no `gentoo-vm update` action. Gentoo's [standard Git workflow](https://wiki.gentoo.org/wiki/Standard_git_workflow)
 recommends pkgcheck for QA scanning and pkgdev for development tasks.
 
 When invoked inside a host repository, `pkgdev` and `pkgcheck` run from the
-corresponding directory in `/var/db/repos/` (including `sci` → `science`). For
-example, run `pkgcheck scan .` from a package directory. These wrappers retain
-the read-only repository mounts: writing manifests or commits requires a
-writable checkout in the guest. Git-based operations also need a checkout with
-its Git metadata available; the host submodules' parent `.git/` is not shared.
+corresponding directory in `/var/db/repos/` (the Portage name `science` uses the
+`sci` directory). For example, run `pkgcheck scan .` from a package directory.
+Configure your Git author identity and any signing credentials inside the guest
+before creating commits; host credentials are not shared.
+
+After upgrading from read-only shares, restart the VM once to activate the
+writable repositories and Git metadata export:
+
+```sh
+bin/gentoo-vm stop
+bin/gentoo-vm start
+emerge --sync
+```
 
 `gentoo-vm start` waits for cloud-init, mounts the repositories, and configures
 Portage before returning. `configure` repeats those steps in a running VM
@@ -99,10 +124,10 @@ Gentoo binaries and build from source when necessary. They use the current local
 repository contents; they do not sync or change host Git checkouts. Changing the
 package list and running `setup` updates the guest. Removing an atom from the
 list does not automatically uninstall it. This rule updates the development
-packages and their dependencies; a whole-system update is a separate operation.
+packages and their dependencies; use `@world` for a whole-system update.
 
-QEMU uses `discard=unmap,detect-zeroes=unmap`. Provisioning and package updates
-run `fstrim /`, and the guest's weekly `fstrim.timer` is enabled. An OpenRC
+QEMU uses `discard=unmap,detect-zeroes=unmap`. Provisioning runs `fstrim /`, and
+the guest's weekly `fstrim.timer` is enabled. An OpenRC
 image instead gets a weekly cron script. `trim` runs it on demand. Check **allocated** host space with
 `du -h vm/gentoo.qcow2`; `ls -lh` reports the file's apparent length, which may
 stay large after holes are punched. TRIM keeps the virtual capacity at 80 GiB
@@ -122,8 +147,8 @@ passes your ebuild tests.
 
 This reproduces provisioning from a pinned base and a declared package set;
 package versions follow the host checkouts and available Gentoo binpackages.
-`vm/state/provisioned.json` and `vm/state/last-update.json` record
-repository commits and update inventory. Preserve checkout commits and local
+`vm/state/provisioned.json` records initial repository commits; Portage logs
+package operations in `/var/log/emerge.log` in the guest. Preserve checkout commits and local
 diffs as well if you need to reproduce a specific package build. The mutable
 disk is deliberately not a Snakemake output, so a failed job cannot delete it.
 

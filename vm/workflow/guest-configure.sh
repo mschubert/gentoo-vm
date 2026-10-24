@@ -18,18 +18,63 @@ ensure_profile() {
     ln -s -- "$target" "$link"
 }
 
+mount_share() {
+    local tag=$1 target=$2 previous escaped
+    mkdir -p "$target"
+    # Migrate the earlier /var/db/repos/science mount to the host's sci path.
+    while read -r previous; do
+        if [ -n "$previous" ] && [ "$previous" != "$target" ] && mountpoint -q "$previous"; then
+            umount "$previous"
+        fi
+    done < <(awk -v tag="$tag" '$1 == tag { print $2 }' /etc/fstab)
+    sed -i "\|^$tag |d" /etc/fstab
+    escaped=${target// /\\040}
+    echo "$tag $escaped 9p trans=virtio,version=9p2000.L,msize=1048576,rw,nofail 0 0" >> /etc/fstab
+    if ! mountpoint -q "$target"; then
+        if ! mount "$target"; then
+            echo "Cannot mount $tag; restart the VM to load the current QEMU shares." >&2
+            return 1
+        fi
+    elif findmnt -n -o OPTIONS --mountpoint "$target" | grep -Eq '(^|,)ro(,|$)'; then
+        mount -o remount,rw "$target"
+    fi
+}
+
+ensure_tracking_branch() {
+    local target=$1 branch=gentoo-vm upstream
+    if git -C "$target" symbolic-ref --quiet HEAD >/dev/null; then
+        return
+    fi
+    upstream=$(git -C "$target" symbolic-ref --quiet refs/remotes/origin/HEAD) || {
+        echo "Detached checkout $target has no origin/HEAD; select a tracking branch before syncing." >&2
+        return 1
+    }
+    if git -C "$target" show-ref --verify --quiet "refs/heads/$branch"; then
+        if [ "$(git -C "$target" rev-parse "$branch")" != "$(git -C "$target" rev-parse HEAD)" ]; then
+            echo "Existing $branch branch differs from detached HEAD in $target; select a branch manually." >&2
+            return 1
+        fi
+    else
+        git -C "$target" branch --no-track "$branch" HEAD
+    fi
+    git -C "$target" branch --set-upstream-to="$upstream" "$branch"
+    # Attach HEAD at its current commit without checking out or resetting files.
+    git -C "$target" symbolic-ref HEAD "refs/heads/$branch"
+}
+
 main() {
     local name target
     modprobe 9pnet_virtio
     mkdir -p /etc/portage /var/db/repos
-    while read -r name; do
-        target="/var/db/repos/$name"
-        mkdir -p "$target"
-        # Replace only mount entries owned by this workflow.
-        sed -i "\|^repo_$name |d" /etc/fstab
-        echo "repo_$name $target 9p trans=virtio,version=9p2000.L,msize=1048576,ro,nofail 0 0" >> /etc/fstab
-        mountpoint -q "$target" || mount "$target"
+    mount_share git_metadata /var/db/repos/.git/modules
+    while IFS=$'\t' read -r name target; do
+        mount_share "repo_$name" "$target"
         test "$(cat "$target/profiles/repo_name")" = "$name"
+        # QEMU writes as the host owner; guest root must trust these exact paths.
+        if ! git config --global --get-all safe.directory | grep -Fxq "$target"; then
+            git config --global --add safe.directory "$target"
+        fi
+        ensure_tracking_branch "$target"
     done < /root/ebuild-dev-repositories
     if [ -d /run/systemd/system ]; then
         systemctl daemon-reload
