@@ -167,9 +167,10 @@ change, stop the running guest before running `setup` again.
 
 Startup explicitly boots the system disk before other devices. SSH readiness
 probes are limited by `ssh_probe_timeout` (10 seconds each) and `ssh_timeout`
-(900 seconds overall). Startup prints progress and retains the last SSH error.
-PXE/HTTP boot messages in the console are reported as a firmware boot failure
-instead of silently waiting for SSH. For a VM stuck in firmware before Linux
+(900 seconds overall). `gentoo-vm start` and `gentoo-vm stop` stream the guest's
+console output to stdout while waiting, with a copy in `vm/state/console.log`.
+Individual SSH probe errors are shown only if the overall readiness deadline
+is reached. For a VM stuck in firmware before Linux
 starts, use `bin/gentoo-vm stop --force` and then `bin/gentoo-vm start`.
 `stop --force` terminates QEMU with SIGTERM; use normal `stop` for a running OS.
 

@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """Unprivileged QEMU lifecycle and provisioning for the local ebuild workspace."""
 import argparse
+import codecs
 import configparser
+from contextlib import contextmanager
 import fcntl
 import hashlib
 import json
@@ -13,6 +15,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import threading
 import time
 
 import yaml
@@ -54,6 +57,44 @@ def guest_repository(repo):
     # the host and guest, including Portage's science repo in the sci directory.
     relative = repo["resolved"].relative_to(ROOT)
     return Path("/var/db/repos") / relative
+
+
+@contextmanager
+def console_output(from_start=False):
+    console = STATE / "console.log"
+    position = 0 if from_start or not console.exists() else console.stat().st_size
+    finished = threading.Event()
+    output = sys.stdout
+
+    def follow():
+        nonlocal position
+        decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
+        while True:
+            final = finished.is_set()
+            try:
+                with console.open("rb") as log:
+                    if log.seek(0, os.SEEK_END) < position:
+                        position = 0
+                    log.seek(position)
+                    data = log.read()
+                    position = log.tell()
+            except FileNotFoundError:
+                data = b""
+            text = decoder.decode(data, final=final)
+            if text:
+                output.write(text)
+                output.flush()
+            if final:
+                return
+            finished.wait(0.1)
+
+    follower = threading.Thread(target=follow, daemon=True)
+    follower.start()
+    try:
+        yield
+    finally:
+        finished.set()
+        follower.join()
 
 
 class Workspace:
@@ -207,15 +248,16 @@ class Workspace:
                 raise RuntimeError(f"Wrong repository at {repo['resolved']}; expected {name}")
         self.ssh_config()
         signature = hashlib.sha256(json.dumps(self.qemu_args()).encode()).hexdigest()
-        if self.pid() and (not (STATE / "launch.json").exists() or read_json(STATE / "launch.json") != signature):
+        running = self.pid()
+        if running and (not (STATE / "launch.json").exists() or read_json(STATE / "launch.json") != signature):
             raise RuntimeError("QEMU configuration changed while running; run stop before start/setup")
-        if not self.pid():
+        if not running:
             (STATE / "qemu.pid").unlink(missing_ok=True)
             run(self.qemu_args())
             write_json(STATE / "launch.json", signature)
-        self.wait_for_ssh()
-        print("SSH ready; configuring the guest.", file=sys.stderr, flush=True)
-        self.configure()
+        with console_output(from_start=not running):
+            self.wait_for_ssh()
+            self.configure()
 
     def wait_for_ssh(self):
         maximum = float(self.config["ssh_timeout"])
@@ -223,9 +265,7 @@ class Workspace:
         if maximum <= 0 or probe_limit <= 0:
             raise RuntimeError("ssh_timeout and ssh_probe_timeout must be positive")
         deadline = time.monotonic() + maximum
-        next_report = 0
         last_error = "No response from SSH"
-        print(f"Waiting for SSH (up to {maximum:g}s); console: {STATE / 'console.log'}", file=sys.stderr, flush=True)
         while (remaining := deadline - time.monotonic()) > 0:
             if not self.pid():
                 raise RuntimeError(f"QEMU exited; see {STATE / 'console.log'}")
@@ -237,20 +277,7 @@ class Workspace:
                 last_error = (result.stderr or "SSH probe failed").strip()
             except subprocess.TimeoutExpired:
                 last_error = f"SSH probe exceeded {timeout:g}s"
-            console = STATE / "console.log"
-            if console.exists():
-                with console.open("rb") as log:
-                    log.seek(max(0, console.stat().st_size - 16384))
-                    tail = log.read().decode(errors="replace")
-                if ">>Start PXE" in tail or ">>Start HTTP Boot" in tail:
-                    raise RuntimeError(
-                        "UEFI is attempting network boot instead of starting Gentoo. "
-                        "The VM needs a restart with the system disk's explicit boot priority. "
-                        f"See {console}")
             now = time.monotonic()
-            if now >= next_report:
-                print(f"Still waiting for SSH: {last_error}", file=sys.stderr, flush=True)
-                next_report = now + 10
             time.sleep(max(0, min(2, deadline - now)))
         raise RuntimeError(f"SSH did not become ready within {maximum:g}s: {last_error}. See {STATE / 'console.log'}")
 
@@ -338,19 +365,20 @@ class Workspace:
         pid = self.pid()
         if not pid:
             return
-        if force:
-            # Explicit recovery for a VM stuck before SSH, such as UEFI/PXE.
-            try:
-                os.kill(pid, signal.SIGTERM)
-            except ProcessLookupError:
-                return
-        else:
-            self.ssh("nohup sh -c 'sleep 1; poweroff' >/dev/null 2>&1 </dev/null &")
-        deadline = time.monotonic() + (15 if force else 180)
-        while self.pid() and time.monotonic() < deadline:
-            time.sleep(1)
-        if self.pid():
-            raise RuntimeError("QEMU did not exit; inspect the console. No SIGKILL was sent.")
+        with console_output():
+            if force:
+                # Explicit recovery for a VM stuck before SSH, such as UEFI/PXE.
+                try:
+                    os.kill(pid, signal.SIGTERM)
+                except ProcessLookupError:
+                    return
+            else:
+                self.ssh("nohup sh -c 'sleep 1; poweroff' >/dev/null 2>&1 </dev/null &")
+            deadline = time.monotonic() + (15 if force else 180)
+            while self.pid() and time.monotonic() < deadline:
+                time.sleep(1)
+            if self.pid():
+                raise RuntimeError("QEMU did not exit; inspect the console. No SIGKILL was sent.")
 
     def trim(self):
         self.start()
@@ -422,5 +450,4 @@ if __name__ == "__main__":
         print(error, file=sys.stderr)
         sys.exit(error.returncode)
     except KeyboardInterrupt:
-        print("Interrupted; QEMU may still be running. Inspect vm/state/console.log or use gentoo-vm stop.", file=sys.stderr)
         sys.exit(130)
