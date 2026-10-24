@@ -74,6 +74,7 @@ gentoo-vm start
 emerge --sync
 emerge --ask --update --deep --newuse --getbinpkg @world
 emerge --ask --update --deep --newuse --getbinpkg @ebuild-dev  # baseline packages only
+ebuild sci/sci-biology/bx-python/bx-python-0.15.1.ebuild manifest
 eselect profile list
 pkgdev --help
 pkgcheck scan .             # run from a package directory
@@ -83,12 +84,13 @@ gentoo-vm stop              # graceful shutdown
 gentoo-vm compact           # optional offline sparse rewrite; needs spare host space
 ```
 
-The `emerge`, `eselect`, `pkgdev`, and `pkgcheck` wrappers execute commands over
+The `emerge`, `ebuild`, `eselect`, `pkgdev`, and `pkgcheck` wrappers execute commands over
 SSH in the running VM, preserve arguments and exit status, and support
 interactive terminal prompts. They report an error if the VM is stopped.
 
-When invoked inside a host repository, `pkgdev` and `pkgcheck` run from the
-corresponding directory in `/var/db/repos/`.
+When invoked inside a host repository, `ebuild`, `pkgdev` and `pkgcheck` run from
+the corresponding directory in `/var/db/repos/`. The `ebuild` wrapper also maps
+relative and absolute host ebuild paths into the shared guest repositories.
 `configure` copies the host Git name, email and signing settings into a separate
 guest Git configuration. For SSH signing it copies only the public key; `pkgdev`
 sessions forward your host SSH agent, which must have the matching private key

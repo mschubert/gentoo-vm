@@ -25,7 +25,7 @@ ROOT = Path(__file__).resolve().parents[2]
 VM = ROOT / "vm"
 STATE = VM / "state"
 KEY = VM / "ssh/id_ed25519"
-GUEST_COMMANDS = ("emerge", "eselect", "pkgdev", "pkgcheck")
+GUEST_COMMANDS = ("emerge", "ebuild", "eselect", "pkgdev", "pkgcheck")
 
 
 def run(args, **kwargs):
@@ -289,6 +289,13 @@ class Workspace:
     def upload(self, source, target):
         self.ssh("cat > " + shlex.quote(target), input=source)
 
+    def guest_path(self, path):
+        path = Path(path).resolve()
+        for repo in self.repos.values():
+            if path.is_relative_to(repo["resolved"]):
+                return guest_repository(repo) / path.relative_to(repo["resolved"])
+        return None
+
     def guest_command(self, command, arguments, cwd=None):
         if not self.pid():
             raise RuntimeError("VM is not running; start it with bin/gentoo-vm start")
@@ -298,15 +305,12 @@ class Workspace:
             args.insert(1, "-A")
         if sys.stdin.isatty() and sys.stdout.isatty():
             args.insert(1, "-t")
+        if command == "ebuild" and cwd is not None:
+            arguments = [str(self.guest_path(Path(cwd) / arg) or arg) if arg.endswith(".ebuild") else arg
+                         for arg in arguments]
         remote = shlex.join([command, *arguments])
-        if cwd is not None:
-            directory = Path(cwd).resolve()
-            for name, repo in self.repos.items():
-                if directory.is_relative_to(repo["resolved"]):
-                    relative = directory.relative_to(repo["resolved"])
-                    guest_directory = guest_repository(repo) / relative
-                    remote = f"cd -- {shlex.quote(str(guest_directory))} && exec {remote}"
-                    break
+        if cwd is not None and (directory := self.guest_path(cwd)) is not None:
+            remote = f"cd -- {shlex.quote(str(directory))} && exec {remote}"
         run(args + [remote])
 
     def prepare_packages(self):
@@ -467,7 +471,7 @@ def main():
         fcntl.flock(handle, fcntl.LOCK_EX)
         workspace = Workspace()
         if args.action in GUEST_COMMANDS:
-            directory = invocation_directory if args.action in ("pkgdev", "pkgcheck") else None
+            directory = invocation_directory if args.action in ("ebuild", "pkgdev", "pkgcheck") else None
             workspace.guest_command(args.action, args.arguments, cwd=directory)
         elif args.action == "stop":
             workspace.stop(force=args.arguments == ["--force"])

@@ -55,10 +55,20 @@ class GuestCommand(unittest.TestCase):
                  patch.object(self.workspace, "ssh_args", return_value=["ssh", "gentoo-dev"]), \
                  patch.object(vm.sys.stdin, "isatty", return_value=False), \
                  patch.object(vm, "run") as run:
-                self.workspace.guest_command("pkgcheck", ["scan", "."], cwd=cwd)
-                self.assertEqual(shlex.split(run.call_args.args[0][-1]),
-                                 ["cd", "--", "/var/db/repos/sci/sci-biology/package with 'quotes'",
-                                  "&&", "exec", "pkgcheck", "scan", "."])
+                guest = "/var/db/repos/sci/sci-biology/package with 'quotes'"
+                ebuild = cwd / "package-1.ebuild"
+                mapped = guest + "/package-1.ebuild"
+                cases = [
+                    ("pkgcheck", ["scan", "."], cwd, ["scan", "."]),
+                    ("ebuild", ["--force", ebuild.name, "manifest"], cwd, ["--force", mapped, "manifest"]),
+                    ("ebuild", [str(ebuild), "test"], cwd, [mapped, "test"]),
+                    ("ebuild", [str(ebuild.relative_to(directory)), "clean"], Path(directory), [mapped, "clean"]),
+                ]
+                for command, arguments, invocation, expected in cases:
+                    with self.subTest(command=command, arguments=arguments):
+                        self.workspace.guest_command(command, arguments, cwd=invocation)
+                        prefix = ["cd", "--", guest, "&&", "exec"] if invocation == cwd else []
+                        self.assertEqual(shlex.split(run.call_args.args[0][-1]), [*prefix, command, *expected])
 
 if __name__ == "__main__":
     unittest.main()
