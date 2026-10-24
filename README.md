@@ -59,6 +59,7 @@ The executable wrappers in `bin/` also work from other directories:
 
 ```sh
 ./bin/gentoo-vm start
+./bin/gentoo-vm configure  # repair mounts/profile in an already-running VM
 ./bin/gentoo-vm status
 ./bin/emerge --ask --verbose dev-lang/python
 ```
@@ -68,6 +69,14 @@ Gentoo's `emerge` over SSH in the running VM, preserves its arguments and exit
 status, and supports interactive prompts in a terminal. It reports an error
 if the VM is stopped. Add this workspace's `bin/` directory to your `PATH` to
 invoke the wrappers by name.
+
+`gentoo-vm start` waits for cloud-init, mounts the repositories, and configures
+Portage before returning. `configure` repeats those steps in a running VM
+without installing packages. If Portage reports a missing Gentoo repository or
+invalid profile, run `bin/gentoo-vm configure`, then retry emerge. A valid
+profile symlink is retained; a missing or invalid profile is repaired using
+`profile` in `vm/vm-config.yaml`. Existing invalid profile files/directories
+are backed up beside `make.profile` before replacement.
 
 Package atoms are installed as the Portage set `@ebuild-dev`, recorded in
 `@world` so `emerge --depclean` preserves them. Package updates prefer compatible

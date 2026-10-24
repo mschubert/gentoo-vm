@@ -90,6 +90,22 @@ class DiskSafety(unittest.TestCase):
             ssh_config.assert_not_called()
         self.assertFalse((self.root / "gentoo").exists())
 
+    def test_start_configures_repository_mounts_before_returning(self):
+        self.workspace.disk.touch()
+        vm.KEY.parent.mkdir()
+        vm.KEY.touch()
+        self.workspace.config["ssh_timeout"] = 1
+        qemu_args = ["qemu-system-x86_64", "test"]
+        signature = vm.hashlib.sha256(json.dumps(qemu_args).encode()).hexdigest()
+        vm.write_json(self.state / "launch.json", signature)
+        with patch.object(self.workspace, "pid", return_value=123), \
+             patch.object(self.workspace, "ssh_config"), \
+             patch.object(self.workspace, "qemu_args", return_value=qemu_args), \
+             patch.object(vm.subprocess, "run", return_value=subprocess.CompletedProcess([], 0)), \
+             patch.object(self.workspace, "configure") as configure:
+            self.workspace.start()
+            configure.assert_called_once_with()
+
     def test_compact_preserves_guest_visible_disk_contents(self):
         self.workspace.image()
         subprocess.run(["qemu-io", "-f", "qcow2", "-c", "write -P 0x5a 1M 1M", self.workspace.disk], check=True, capture_output=True)

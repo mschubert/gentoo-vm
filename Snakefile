@@ -35,7 +35,8 @@ rule image:
 rule setup:
     input:
         "vm/state/image.ready", "vm/seed.img",
-        "vm/packages.txt", "vm/workflow/guest-setup.sh", "vm/workflow/vm.py", "vm/vm-config.yaml"
+        "vm/packages.txt", "vm/workflow/guest-setup.sh", "vm/workflow/guest-configure.sh",
+        "vm/workflow/vm.py", "vm/vm-config.yaml"
     output: "vm/state/provisioned.json"
     shell: "{HELPER} setup"
 
@@ -46,6 +47,9 @@ rule start:
 
 rule stop:
     shell: "{HELPER} stop"
+
+rule configure:
+    shell: "{HELPER} configure"
 
 rule status:
     shell: "{HELPER} status"

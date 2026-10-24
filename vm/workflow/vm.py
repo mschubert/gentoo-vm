@@ -199,6 +199,7 @@ class Workspace:
                 raise RuntimeError(f"QEMU exited; see {STATE / 'console.log'}")
             result = subprocess.run(self.ssh_args() + ["true"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             if result.returncode == 0:
+                self.configure()
                 return
             time.sleep(2)
         raise RuntimeError(f"SSH did not become ready; see {STATE / 'console.log'}")
@@ -221,14 +222,22 @@ class Workspace:
             args.insert(1, "-t")
         run(args + [shlex.join(["emerge", *arguments])])
 
-    def setup(self):
-        self.start()
+    def configure(self):
+        if not self.pid():
+            raise RuntimeError("VM is not running; start it with bin/gentoo-vm start")
+        self.ssh_config()
         self.ssh("cloud-init status --wait")
         repos_conf = "[DEFAULT]\nmain-repo = gentoo\n\n"
         for name in self.repos:
             repos_conf += f"[{name}]\nlocation = /var/db/repos/{name}\nauto-sync = no\npriority = {0 if name == 'gentoo' else 50}\n\n"
         self.upload(repos_conf.encode(), "/root/ebuild-dev-repos.conf")
         self.upload(("\n".join(self.repos) + "\n").encode(), "/root/ebuild-dev-repositories")
+        self.upload((VM / "workflow/guest-configure.sh").read_bytes(), "/root/ebuild-dev-configure.sh")
+        profile = self.config["profile"]
+        self.ssh("bash /root/ebuild-dev-configure.sh " + shlex.quote(profile))
+
+    def setup(self):
+        self.start()
         self.upload((VM / "packages.txt").read_bytes(), "/root/ebuild-dev-packages")
         self.upload((VM / "workflow/guest-setup.sh").read_bytes(), "/root/ebuild-dev-setup.sh")
         self.ssh("bash /root/ebuild-dev-setup.sh")
@@ -296,7 +305,7 @@ class Workspace:
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=["download", "key", "seed", "image", "setup", "start", "stop", "update", "trim", "compact", "status", "refresh", "emerge"])
+    parser.add_argument("action", choices=["download", "key", "seed", "image", "setup", "start", "configure", "stop", "update", "trim", "compact", "status", "refresh", "emerge"])
     parser.add_argument("arguments", nargs=argparse.REMAINDER, help="arguments passed to emerge")
     args = parser.parse_args()
     if args.action != "emerge" and args.arguments:
