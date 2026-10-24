@@ -5,6 +5,8 @@ memory: 4G
 cpus: 4
 ssh_port: 2222
 ssh_timeout: 900
+# Hard limit for each SSH readiness probe, including the remote command.
+ssh_probe_timeout: 10
 # Used only to repair a missing/invalid profile; valid profile links are retained.
 profile: default/linux/amd64/23.0/no-multilib/systemd
 firmware_code: /usr/share/edk2-ovmf/x64/OVMF_CODE.4m.fd

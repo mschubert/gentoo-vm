@@ -10,6 +10,7 @@ from pathlib import Path
 import re
 import shlex
 import shutil
+import signal
 import subprocess
 import sys
 import time
@@ -106,6 +107,9 @@ class Workspace:
             "    StrictHostKeyChecking accept-new\n"
             "    BatchMode yes\n"
             "    ConnectTimeout 5\n"
+            "    ConnectionAttempts 1\n"
+            "    ServerAliveInterval 5\n"
+            "    ServerAliveCountMax 3\n"
         )
 
     def seed(self):
@@ -172,8 +176,10 @@ class Workspace:
                 "-daemonize", "-pidfile", str(STATE / "qemu.pid"),
                 "-netdev", f"user,id=net0,hostfwd=tcp:127.0.0.1:{int(self.config['ssh_port'])}-:22",
                 "-device", "virtio-net-pci,netdev=net0", "-device", "virtio-rng-pci",
-                "-drive", f"file={self.escape(self.disk)},if=virtio,format=qcow2,discard=unmap,detect-zeroes=unmap",
-                "-drive", f"file={self.escape(VM / 'seed.img')},if=virtio,format=raw,readonly=on",
+                "-drive", f"file={self.escape(self.disk)},if=none,id=systemdisk,format=qcow2,discard=unmap,detect-zeroes=unmap",
+                "-device", "virtio-blk-pci,drive=systemdisk,bootindex=1",
+                "-drive", f"file={self.escape(VM / 'seed.img')},if=none,id=seed,format=raw,readonly=on",
+                "-device", "virtio-blk-pci,drive=seed",
                 "-drive", f"file={self.escape(self.config['firmware_code'])},if=pflash,format=raw,unit=0,readonly=on",
                 "-drive", f"file={self.escape(VM / 'OVMF_VARS.fd')},if=pflash,format=raw,unit=1"]
         for name, repo in self.repos.items():
@@ -207,16 +213,46 @@ class Workspace:
             (STATE / "qemu.pid").unlink(missing_ok=True)
             run(self.qemu_args())
             write_json(STATE / "launch.json", signature)
-        deadline = time.monotonic() + int(self.config["ssh_timeout"])
-        while time.monotonic() < deadline:
+        self.wait_for_ssh()
+        print("SSH ready; configuring the guest.", file=sys.stderr, flush=True)
+        self.configure()
+
+    def wait_for_ssh(self):
+        maximum = float(self.config["ssh_timeout"])
+        probe_limit = float(self.config.get("ssh_probe_timeout", 10))
+        if maximum <= 0 or probe_limit <= 0:
+            raise RuntimeError("ssh_timeout and ssh_probe_timeout must be positive")
+        deadline = time.monotonic() + maximum
+        next_report = 0
+        last_error = "No response from SSH"
+        print(f"Waiting for SSH (up to {maximum:g}s); console: {STATE / 'console.log'}", file=sys.stderr, flush=True)
+        while (remaining := deadline - time.monotonic()) > 0:
             if not self.pid():
                 raise RuntimeError(f"QEMU exited; see {STATE / 'console.log'}")
-            result = subprocess.run(self.ssh_args() + ["true"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-            if result.returncode == 0:
-                self.configure()
-                return
-            time.sleep(2)
-        raise RuntimeError(f"SSH did not become ready; see {STATE / 'console.log'}")
+            timeout = min(probe_limit, remaining)
+            try:
+                result = subprocess.run(self.ssh_args() + ["true"], capture_output=True, text=True, timeout=timeout)
+                if result.returncode == 0:
+                    return
+                last_error = (result.stderr or "SSH probe failed").strip()
+            except subprocess.TimeoutExpired:
+                last_error = f"SSH probe exceeded {timeout:g}s"
+            console = STATE / "console.log"
+            if console.exists():
+                with console.open("rb") as log:
+                    log.seek(max(0, console.stat().st_size - 16384))
+                    tail = log.read().decode(errors="replace")
+                if ">>Start PXE" in tail or ">>Start HTTP Boot" in tail:
+                    raise RuntimeError(
+                        "UEFI is attempting network boot instead of starting Gentoo. "
+                        "The VM needs a restart with the system disk's explicit boot priority. "
+                        f"See {console}")
+            now = time.monotonic()
+            if now >= next_report:
+                print(f"Still waiting for SSH: {last_error}", file=sys.stderr, flush=True)
+                next_report = now + 10
+            time.sleep(max(0, min(2, deadline - now)))
+        raise RuntimeError(f"SSH did not become ready within {maximum:g}s: {last_error}. See {STATE / 'console.log'}")
 
     def ssh_args(self):
         return ["ssh", "-F", str(VM / "ssh/config"), "gentoo-dev"]
@@ -298,15 +334,23 @@ class Workspace:
         return {name: run(["git", "-C", repo["resolved"], "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
                 for name, repo in self.repos.items()}
 
-    def stop(self):
-        if not self.pid():
+    def stop(self, force=False):
+        pid = self.pid()
+        if not pid:
             return
-        self.ssh("nohup sh -c 'sleep 1; poweroff' >/dev/null 2>&1 </dev/null &")
-        deadline = time.monotonic() + 180
+        if force:
+            # Explicit recovery for a VM stuck before SSH, such as UEFI/PXE.
+            try:
+                os.kill(pid, signal.SIGTERM)
+            except ProcessLookupError:
+                return
+        else:
+            self.ssh("nohup sh -c 'sleep 1; poweroff' >/dev/null 2>&1 </dev/null &")
+        deadline = time.monotonic() + (15 if force else 180)
         while self.pid() and time.monotonic() < deadline:
             time.sleep(1)
         if self.pid():
-            raise RuntimeError("Guest did not shut down; inspect the console. No forced power-off was performed.")
+            raise RuntimeError("QEMU did not exit; inspect the console. No SIGKILL was sent.")
 
     def trim(self):
         self.start()
@@ -349,7 +393,9 @@ def main():
     parser.add_argument("action", choices=["download", "key", "seed", "image", "setup", "start", "configure", "stop", "trim", "compact", "status", "refresh", *GUEST_COMMANDS])
     parser.add_argument("arguments", nargs=argparse.REMAINDER, help="arguments passed to the guest command")
     args = parser.parse_args()
-    if args.action not in GUEST_COMMANDS and args.arguments:
+    if args.action == "stop" and args.arguments not in ([], ["--force"]):
+        parser.error("stop accepts only --force")
+    if args.action not in (*GUEST_COMMANDS, "stop") and args.arguments:
         parser.error(f"{args.action} does not accept additional arguments")
     invocation_directory = Path.cwd()
     os.chdir(ROOT)
@@ -361,6 +407,8 @@ def main():
         if args.action in GUEST_COMMANDS:
             directory = invocation_directory if args.action in ("pkgdev", "pkgcheck") else None
             workspace.guest_command(args.action, args.arguments, cwd=directory)
+        elif args.action == "stop":
+            workspace.stop(force=args.arguments == ["--force"])
         else:
             getattr(workspace, args.action)()
 
@@ -373,3 +421,6 @@ if __name__ == "__main__":
     except subprocess.CalledProcessError as error:
         print(error, file=sys.stderr)
         sys.exit(error.returncode)
+    except KeyboardInterrupt:
+        print("Interrupted; QEMU may still be running. Inspect vm/state/console.log or use gentoo-vm stop.", file=sys.stderr)
+        sys.exit(130)
