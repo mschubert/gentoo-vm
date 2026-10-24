@@ -69,6 +69,10 @@ def console_output(from_start=False):
     def follow():
         nonlocal position
         decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
+        pending = ""
+        # A log viewer cannot route terminal replies back to the guest. Avoid
+        # triggering cursor reports that would instead land in the host's stdin.
+        cursor_query = "\x1b[6n"
         while True:
             final = finished.is_set()
             try:
@@ -80,7 +84,15 @@ def console_output(from_start=False):
                     position = log.tell()
             except FileNotFoundError:
                 data = b""
-            text = decoder.decode(data, final=final)
+            text = (pending + decoder.decode(data, final=final)).replace(cursor_query, "")
+            end = len(text)
+            if not final:
+                for length in range(len(cursor_query) - 1, 0, -1):
+                    if text.endswith(cursor_query[:length]):
+                        end -= length
+                        break
+            pending = text[end:]
+            text = text[:end]
             if text:
                 output.write(text)
                 output.flush()

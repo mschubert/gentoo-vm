@@ -94,6 +94,23 @@ class Startup(unittest.TestCase):
                     raise RuntimeError("startup failed")
         self.assertEqual(output.getvalue(), "Boot failed\n")
 
+    def test_console_filters_cursor_queries_even_when_split_between_reads(self):
+        console = self.state / "console.log"
+        for split in range(1, len(b"\x1b[6n")):
+            with self.subTest(split=split):
+                output = io.StringIO()
+                first = b"\x1b[32mBooting\x1b[0m" + b"\x1b[6n"[:split]
+                console.write_bytes(first)
+                with contextlib.redirect_stdout(output), vm.console_output(from_start=True):
+                    deadline = time.monotonic() + 2
+                    while not output.getvalue() and time.monotonic() < deadline:
+                        time.sleep(0.01)
+                    self.assertEqual(output.getvalue(), "\x1b[32mBooting\x1b[0m")
+                    with console.open("ab") as log:
+                        log.write(b"\x1b[6n"[split:] + b"\r\nReady\x1b[6n")
+                self.assertEqual(output.getvalue(), "\x1b[32mBooting\x1b[0m\r\nReady")
+                self.assertEqual(console.read_bytes(), first + b"\x1b[6n"[split:] + b"\r\nReady\x1b[6n")
+
     def test_system_disk_has_explicit_boot_priority(self):
         self.workspace.config.update({"accel": "tcg", "cpus": 1, "memory": "512M", "ssh_port": 2222,
                                       "firmware_code": "/firmware/code.fd"})

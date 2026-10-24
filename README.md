@@ -169,6 +169,8 @@ Startup explicitly boots the system disk before other devices. SSH readiness
 probes are limited by `ssh_probe_timeout` (10 seconds each) and `ssh_timeout`
 (900 seconds overall). `gentoo-vm start` and `gentoo-vm stop` stream the guest's
 console output to stdout while waiting, with a copy in `vm/state/console.log`.
+Cursor-position queries are filtered from stdout so the host terminal does not
+inject replies into your shell; the saved console log is unchanged.
 Individual SSH probe errors are shown only if the overall readiness deadline
 is reached. For a VM stuck in firmware before Linux
 starts, use `bin/gentoo-vm stop --force` and then `bin/gentoo-vm start`.
