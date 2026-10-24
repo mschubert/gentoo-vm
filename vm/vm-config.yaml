@@ -11,8 +11,6 @@ ssh_probe_timeout: 10
 profile: default/linux/amd64/23.0/no-multilib/systemd
 firmware_code: /usr/share/edk2-ovmf/x64/OVMF_CODE.4m.fd
 firmware_vars: /usr/share/edk2-ovmf/x64/OVMF_VARS.4m.fd
-# auto uses KVM if accessible, otherwise TCG. TCG package builds are slow.
-accel: auto
 repositories:
   # Submodule URLs and commits are managed by Git, independently of the VM.
   gentoo: {path: gentoo}

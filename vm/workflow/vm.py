@@ -175,9 +175,7 @@ class Workspace:
                        "ssh_authorized_keys": [KEY.with_suffix('.pub').read_text().strip()]}],
             "growpart": {"mode": "auto", "devices": ["/"], "ignore_growroot_disabled": True},
             "resize_rootfs": True,
-            "runcmd": [["sh", "-c",
-                        "if [ -d /run/systemd/system ]; then systemctl enable --now sshd.service; "
-                        "else rc-update add sshd default && rc-service sshd start; fi"]],
+            "runcmd": [["systemctl", "enable", "--now", "sshd.service"]],
         }
         (directory / "user-data").write_text("#cloud-config\n" + yaml.safe_dump(data))
         (directory / "meta-data").write_text(yaml.safe_dump({
@@ -217,11 +215,8 @@ class Workspace:
         return None
 
     def qemu_args(self):
-        accel = self.config["accel"]
-        if accel == "auto":
-            accel = "kvm" if os.access("/dev/kvm", os.R_OK | os.W_OK) else "tcg"
         args = ["qemu-system-x86_64", "-name", "gentoo-ebuild-dev", "-machine", "q35",
-                "-accel", accel, "-cpu", "host" if accel == "kvm" else "max",
+                "-accel", "kvm", "-cpu", "host",
                 "-smp", str(self.config["cpus"]), "-m", str(self.config["memory"]),
                 "-display", "none", "-monitor", "none", "-serial", f"file:{STATE / 'console.log'}",
                 "-daemonize", "-pidfile", str(STATE / "qemu.pid"),
@@ -257,17 +252,12 @@ class Workspace:
             if repo_name.read_text().strip() != name:
                 raise RuntimeError(f"Wrong repository at {repo['resolved']}; expected {name}")
         self.ssh_config()
-        signature = hashlib.sha256(json.dumps(self.qemu_args()).encode()).hexdigest()
         running = self.pid()
-        if running and (not (STATE / "launch.json").exists() or read_json(STATE / "launch.json") != signature):
-            raise RuntimeError("QEMU configuration changed while running; run stop before start/setup")
         if not running:
             (STATE / "qemu.pid").unlink(missing_ok=True)
             run(self.qemu_args())
-            write_json(STATE / "launch.json", signature)
         with console_output(from_start=not running):
             self.wait_for_ssh()
-            self.configure()
 
     def wait_for_ssh(self):
         maximum = float(self.config["ssh_timeout"])
@@ -304,8 +294,6 @@ class Workspace:
         if not self.pid():
             raise RuntimeError("VM is not running; start it with bin/gentoo-vm start")
         self.ssh_config()
-        if command == "emerge":
-            self.prepare_packages()
         args = self.ssh_args()
         if sys.stdin.isatty() and sys.stdout.isatty():
             args.insert(1, "-t")
@@ -369,16 +357,9 @@ class Workspace:
         self.seed()
         self.image()
         self.start()
+        self.configure()
         self.upload((VM / "workflow/guest-setup.sh").read_bytes(), "/root/ebuild-dev-setup.sh")
         self.ssh("bash /root/ebuild-dev-setup.sh")
-        write_json(STATE / "provisioned.json", {
-            "source": self.lock, "packages_sha256": digest(VM / "packages.txt"),
-            "repositories": self.revisions(),
-        })
-
-    def revisions(self):
-        return {name: run(["git", "-C", repo["resolved"], "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
-                for name, repo in self.repos.items()}
 
     def stop(self, force=False):
         pid = self.pid()
@@ -416,7 +397,6 @@ class Workspace:
 
     def status(self):
         print(f"QEMU PID: {self.pid() or 'stopped'}")
-        print(f"Provisioned: {(STATE / 'provisioned.json').exists()}")
         if self.disk.exists() and not self.pid():
             run(["qemu-img", "info", self.disk])
 

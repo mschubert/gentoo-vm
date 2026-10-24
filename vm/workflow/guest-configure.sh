@@ -19,14 +19,8 @@ ensure_profile() {
 }
 
 mount_share() {
-    local tag=$1 target=$2 previous escaped
+    local tag=$1 target=$2 escaped
     mkdir -p "$target"
-    # Migrate the earlier /var/db/repos/science mount to the host's sci path.
-    while read -r previous; do
-        if [ -n "$previous" ] && [ "$previous" != "$target" ] && mountpoint -q "$previous"; then
-            umount "$previous"
-        fi
-    done < <(awk -v tag="$tag" '$1 == tag { print $2 }' /etc/fstab)
     sed -i "\|^$tag |d" /etc/fstab
     escaped=${target// /\\040}
     echo "$tag $escaped 9p trans=virtio,version=9p2000.L,msize=1048576,rw,nofail 0 0" >> /etc/fstab
@@ -35,8 +29,6 @@ mount_share() {
             echo "Cannot mount $tag; restart the VM to load the current QEMU shares." >&2
             return 1
         fi
-    elif findmnt -n -o OPTIONS --mountpoint "$target" | grep -Eq '(^|,)ro(,|$)'; then
-        mount -o remount,rw "$target"
     fi
 }
 
@@ -76,9 +68,7 @@ main() {
         fi
         ensure_tracking_branch "$target"
     done < /root/ebuild-dev-repositories
-    if [ -d /run/systemd/system ]; then
-        systemctl daemon-reload
-    fi
+    systemctl daemon-reload
 
     # Preserve the image's original configuration outside repos.conf.
     if [ ! -f /etc/portage/.ebuild-dev-configured ]; then

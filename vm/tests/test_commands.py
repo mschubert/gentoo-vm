@@ -15,9 +15,6 @@ SPEC.loader.exec_module(vm)
 class GuestCommand(unittest.TestCase):
     def setUp(self):
         self.workspace = vm.Workspace.__new__(vm.Workspace)
-        packages = patch.object(self.workspace, "prepare_packages")
-        self.prepare_packages = packages.start()
-        self.addCleanup(packages.stop)
 
     def test_stopped_vm_fails_without_starting_or_connecting(self):
         with patch.object(self.workspace, "pid", return_value=None), \

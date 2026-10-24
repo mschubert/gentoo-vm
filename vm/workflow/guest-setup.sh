@@ -11,13 +11,4 @@ command -v pkgcheck
 python3 --version
 # TRIM only the guest root filesystem, never the shared host repositories.
 fstrim -v /
-if [ -d /run/systemd/system ]; then
-    systemctl enable --now fstrim.timer
-else
-    mkdir -p /etc/cron.weekly
-    cat > /etc/cron.weekly/ebuild-dev-trim <<'EOF'
-#!/bin/sh
-exec fstrim /
-EOF
-    chmod 755 /etc/cron.weekly/ebuild-dev-trim
-fi
+systemctl enable --now fstrim.timer
