@@ -2,7 +2,7 @@
 image: vm/gentoo.qcow2
 disk_size: 80G
 memory: 4G
-cpus: 4
+cpus: 8
 ssh_port: 2222
 ssh_timeout: 900
 # Hard limit for each SSH readiness probe, including the remote command.

@@ -1,7 +1,10 @@
 # Portage atoms installed into @ebuild-dev and protected by @world.
 llvm-core/clang
 llvm-core/llvm
-dev-lang/python
+dev-lang/python:3.13
+dev-lang/python:3.14
+dev-lang/python:3.15
+dev-python/numpy
 dev-vcs/git
 net-misc/openssh
 sys-apps/util-linux

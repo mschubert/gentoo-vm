@@ -80,6 +80,16 @@ main() {
     fi
     install -m 644 /root/ebuild-dev-repos.conf /etc/portage/repos.conf/ebuild-dev.conf
     ensure_profile /etc/portage/make.profile "/var/db/repos/gentoo/profiles/$1"
+    if [[ " $(portageq envvar ACCEPT_KEYWORDS) " != *" ~amd64 "* ]]; then
+        printf '\nACCEPT_KEYWORDS="amd64 ~amd64"\n' >> /etc/portage/make.conf
+    fi
+    sed -i '/^PYTHON_TARGETS=/d; /^PYTHON_SINGLE_TARGET=/d' /etc/portage/make.conf
+    printf 'PYTHON_TARGETS="python3_13 python3_14 python3_15"\nPYTHON_SINGLE_TARGET="python3_14"\n' >> /etc/portage/make.conf
+    # The repository still masks Python 3.15 targets globally.
+    mkdir -p /etc/portage/profile
+    if ! grep -Fxq -- '-python_targets_python3_15' /etc/portage/profile/use.mask 2>/dev/null; then
+        printf '\n-python_targets_python3_15\n' >> /etc/portage/profile/use.mask
+    fi
     test -n "$(portageq envvar ARCH)"
     printf 'Portage profile: %s\n' "$(readlink -f /etc/portage/make.profile)"
 }

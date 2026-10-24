@@ -106,7 +106,9 @@ Gentoo's [standard Git workflow](https://wiki.gentoo.org/wiki/Standard_git_workf
 describes pkgcheck for QA scanning and pkgdev for development tasks.
 
 The atoms in `vm/packages.txt` form the Portage set `@ebuild-dev`, selected in
-`@world` so `emerge --depclean` preserves them. After editing the list, run
+`@world` so `emerge --depclean` preserves them. Guest configuration enables both
+stable `amd64` and testing `~amd64` keywords, with Python 3.13, 3.14, and 3.15
+targets enabled and 3.14 as the single target. After editing the list, run
 `gentoo-vm configure`, then use the baseline update command above to install
 additions and update their dependencies. Removing an atom does not automatically
 uninstall it. The example update commands and `setup` use `--getbinpkg` to request
