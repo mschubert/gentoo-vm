@@ -89,8 +89,13 @@ interactive terminal prompts. They report an error if the VM is stopped.
 
 When invoked inside a host repository, `pkgdev` and `pkgcheck` run from the
 corresponding directory in `/var/db/repos/`.
-Configure your Git author identity and any signing credentials inside the guest
-before creating commits. Gentoo's [standard Git workflow](https://wiki.gentoo.org/wiki/Standard_git_workflow)
+`configure` copies the host Git name, email and signing settings into a separate
+guest Git configuration. For SSH signing it copies only the public key; `pkgdev`
+sessions forward your host SSH agent, which must have the matching private key
+loaded. Run `gentoo-vm configure` after changing those settings. Private keys
+stay on the host; the guest can request signatures while a forwarded session
+is active. Other wrappers do not forward the agent.
+Gentoo's [standard Git workflow](https://wiki.gentoo.org/wiki/Standard_git_workflow)
 describes pkgcheck for QA scanning and pkgdev for development tasks.
 
 The atoms in `vm/packages.txt` form the Portage set `@ebuild-dev`, selected in

@@ -15,6 +15,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 
@@ -295,6 +296,8 @@ class Workspace:
             raise RuntimeError("VM is not running; start it with bin/gentoo-vm start")
         self.ssh_config()
         args = self.ssh_args()
+        if command == "pkgdev":
+            args.insert(1, "-A")
         if sys.stdin.isatty() and sys.stdout.isatty():
             args.insert(1, "-t")
         remote = shlex.join([command, *arguments])
@@ -312,6 +315,39 @@ class Workspace:
         self.upload((VM / "packages.txt").read_bytes(), "/root/ebuild-dev-packages")
         self.upload((VM / "workflow/guest-packages.py").read_bytes(), "/root/ebuild-dev-packages.py")
         self.ssh("python3 /root/ebuild-dev-packages.py")
+
+    def configure_git(self):
+        # Copy identity/signing settings only; retain guest safe.directory entries
+        # and avoid sharing host credential helpers, includes or private keys.
+        settings = {}
+        for key in ("user.name", "user.email", "user.signingkey", "gpg.format",
+                    "commit.gpgsign", "tag.gpgsign"):
+            result = subprocess.run(["git", "config", "--get", key], capture_output=True, text=True)
+            if result.returncode == 1:
+                continue
+            result.check_returncode()
+            settings[key] = result.stdout.removesuffix("\n")
+        if settings.get("gpg.format") == "ssh" and settings.get("user.signingkey"):
+            key = settings["user.signingkey"]
+            if key.startswith("key::"):
+                public_key = key.removeprefix("key::")
+            else:
+                public_path = Path(key).expanduser()
+                if public_path.suffix != ".pub":
+                    public_path = Path(str(public_path) + ".pub")
+                public_key = public_path.read_text()
+            fields = public_key.split()
+            if len(fields) < 2 or not fields[0].startswith(("ssh-", "ecdsa-", "sk-")):
+                raise RuntimeError("Expected an SSH public signing key")
+            settings["user.signingkey"] = "key::" + " ".join(fields[:2])
+        with tempfile.TemporaryDirectory() as directory:
+            config = Path(directory) / "gitconfig"
+            config.touch()
+            for key, value in settings.items():
+                run(["git", "config", "--file", config, key, value])
+            self.upload(config.read_bytes(), "/root/ebuild-dev.gitconfig")
+        self.ssh("git config --global --fixed-value --get-all include.path /root/ebuild-dev.gitconfig >/dev/null "
+                 "|| git config --global --add include.path /root/ebuild-dev.gitconfig")
 
     def repository_configuration(self):
         modules = configparser.ConfigParser(interpolation=None)
@@ -350,6 +386,7 @@ class Workspace:
         profile = self.config["profile"]
         self.ssh("bash /root/ebuild-dev-configure.sh " + shlex.quote(profile))
         self.prepare_packages()
+        self.configure_git()
 
     def setup(self):
         self.download()

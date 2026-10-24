@@ -32,14 +32,15 @@ class GuestCommand(unittest.TestCase):
                      "$(touch /tmp/should-not-exist)", "a; exit 1", ""]
         with patch.object(self.workspace, "pid", return_value=123), \
              patch.object(self.workspace, "ssh_config"), \
-             patch.object(self.workspace, "ssh_args", return_value=["ssh", "gentoo-dev"]), \
+             patch.object(self.workspace, "ssh_args", side_effect=lambda: ["ssh", "gentoo-dev"]), \
              patch.object(vm.sys.stdin, "isatty", return_value=False), \
              patch.object(vm, "run") as run:
             for name in vm.GUEST_COMMANDS:
                 with self.subTest(command=name):
                     self.workspace.guest_command(name, arguments)
                     command = run.call_args.args[0]
-                    self.assertEqual(command[:-1], ["ssh", "gentoo-dev"])
+                    self.assertEqual(command[:-1], ["ssh", "-A", "gentoo-dev"] if name == "pkgdev"
+                                     else ["ssh", "gentoo-dev"])
                     self.assertEqual(shlex.split(command[-1]), [name, *arguments])
 
     def test_repository_directory_is_mapped_with_literal_spaces_and_quotes(self):
