@@ -195,7 +195,6 @@ class Workspace:
         if self.disk.exists():
             if not marker.exists() or read_json(marker) != provenance:
                 raise RuntimeError("Existing disk has different/unknown provenance. Use a new image path; the disk was preserved.")
-            (STATE / "image.ready").touch()
             return
         if digest(self.base) != self.lock["sha256"]:
             raise RuntimeError("Cached base checksum mismatch")
@@ -206,7 +205,6 @@ class Workspace:
         shutil.copyfile(self.config["firmware_vars"], VM / "OVMF_VARS.fd")
         temp.replace(self.disk)
         write_json(marker, provenance)
-        (STATE / "image.ready").touch()
 
     def pid(self):
         try:
@@ -249,7 +247,7 @@ class Workspace:
 
     def start(self):
         if not self.disk.exists():
-            raise RuntimeError("Disk missing; run snakemake --cores 1 setup")
+            raise RuntimeError("Disk missing; run bin/gentoo-vm setup")
         if not KEY.exists():
             raise RuntimeError("SSH private key missing; restore vm/ssh/id_ed25519 from your backup")
         for name, repo in self.repos.items():
@@ -343,7 +341,12 @@ class Workspace:
             result += (f"[{name}]\nlocation = {guest_repository(repo)}\n"
                        f"sync-type = git\nsync-uri = {urls[relative]}\nauto-sync = yes\n"
                        "sync-user = root\nvolatile = yes\nsync-depth = 0\n"
-                       f"sync-git-env = {git_env}\npriority = {0 if name == 'gentoo' else 50}\n\n")
+                       f"sync-git-env = {git_env}\npriority = {0 if name == 'gentoo' else 50}\n")
+            if name == "gentoo":
+                # Override Portage's packaged Gentoo release-key policy for
+                # this shared development checkout and its developer commits.
+                result += "sync-git-verify-commit-signature = false\n"
+            result += "\n"
         return result
 
     def configure(self):
@@ -361,6 +364,10 @@ class Workspace:
         self.prepare_packages()
 
     def setup(self):
+        self.download()
+        self.key()
+        self.seed()
+        self.image()
         self.start()
         self.upload((VM / "workflow/guest-setup.sh").read_bytes(), "/root/ebuild-dev-setup.sh")
         self.ssh("bash /root/ebuild-dev-setup.sh")
@@ -440,7 +447,7 @@ def main():
     invocation_directory = Path.cwd()
     os.chdir(ROOT)
     STATE.mkdir(parents=True, exist_ok=True)
-    # Also serializes direct helper invocations against Snakemake actions.
+    # Serialize lifecycle changes and guest commands within this workspace.
     with (STATE / "workflow.lock").open("w") as handle:
         fcntl.flock(handle, fcntl.LOCK_EX)
         workspace = Workspace()

@@ -5,7 +5,7 @@ generated disks, SSH keys, logs and state are excluded from version control.
 Install the host tools if needed:
 
 ```sh
-sudo pacman -S qemu-system-x86 qemu-img edk2-ovmf openssh git curl dosfstools mtools python-yaml snakemake
+sudo pacman -S qemu-system-x86 qemu-img edk2-ovmf openssh git curl dosfstools mtools python-yaml
 ```
 
 Edit [vm/vm-config.yaml](vm/vm-config.yaml) for memory, CPU count, SSH port, firmware and
@@ -13,7 +13,7 @@ checkout paths, then run from this directory:
 
 ```sh
 git submodule update --init --recursive
-snakemake --cores 1 setup
+bin/gentoo-vm setup
 ssh -F vm/ssh/config gentoo-dev
 ```
 
@@ -43,6 +43,11 @@ fast-forward-only. Sync does not hard-reset or clean development trees and
 reports conflicts/diverged history instead. Avoid simultaneous Git operations
 or syncing while an emerge build uses the repositories.
 
+The shared Gentoo development checkout sets
+`sync-git-verify-commit-signature = false`, overriding Portage's packaged
+Gentoo release-key verification policy. Sync therefore does not authenticate
+the top Git commit's OpenPGP signature.
+
 Detached submodules get a `gentoo-vm` tracking branch at the same commit, without
 checking out or changing files. Existing branches and upstreams are retained.
 Public GitHub syncs use HTTPS without changing the host's remote URLs or sharing
@@ -57,14 +62,14 @@ remain visible to the VM immediately.
 Common operations:
 
 ```sh
-snakemake --cores 1 start
+bin/gentoo-vm start
 emerge --sync
 emerge --ask --update --deep --newuse --getbinpkg @world
 emerge --ask --update --deep --newuse --getbinpkg @ebuild-dev  # baseline packages only
-snakemake --cores 1 trim              # return guest free blocks to the host
-snakemake --cores 1 stop              # graceful shutdown
-snakemake --cores 1 compact           # optional offline sparse rewrite; needs spare host space
-snakemake --cores 1 status
+bin/gentoo-vm trim              # return guest free blocks to the host
+bin/gentoo-vm stop              # graceful shutdown
+bin/gentoo-vm compact           # optional offline sparse rewrite; needs spare host space
+bin/gentoo-vm status
 ```
 
 The executable wrappers in `bin/` also work from other directories:
@@ -90,8 +95,7 @@ new additions with `emerge --update @world` or `emerge --update @ebuild-dev`.
 The wrapper refreshes the package set and its membership in `@world` before
 forwarding the original emerge arguments unchanged, including `--sync`.
 `--sync` updates repository metadata; package installation remains a separate
-`--update` operation. The Snakemake `sync` and `update_packages` rules invoke
-`bin/emerge --sync` and `bin/emerge --update ... @ebuild-dev` respectively.
+`--update` operation.
 There is no `gentoo-vm update` action. Gentoo's [standard Git workflow](https://wiki.gentoo.org/wiki/Standard_git_workflow)
 recommends pkgcheck for QA scanning and pkgdev for development tasks.
 
@@ -123,7 +127,7 @@ Package atoms are installed as the Portage set `@ebuild-dev`, recorded in
 Gentoo binaries and build from source when necessary. They use the current local
 repository contents; they do not sync or change host Git checkouts. Changing the
 package list and running `setup` updates the guest. Removing an atom from the
-list does not automatically uninstall it. This rule updates the development
+list does not automatically uninstall it. Updating `@ebuild-dev` updates the development
 packages and their dependencies; use `@world` for a whole-system update.
 
 QEMU uses `discard=unmap,detect-zeroes=unmap`. Provisioning runs `fstrim /`, and
@@ -137,7 +141,7 @@ It does not reduce partitions or filesystem capacity. It refuses a running VM.
 
 The image URL, size and SHA256 are pinned in [vm/image.lock.json](vm/image.lock.json).
 The checksum was obtained from Gentoo's HTTPS `.sha256` manifest; this workflow
-does not independently verify its OpenPGP signature. `refresh_image` explicitly
+does not independently verify its OpenPGP signature. `bin/gentoo-vm refresh` explicitly
 refreshes that lock from Gentoo's latest-image metadata. Existing disks are never
 automatically replaced. To replace one, stop QEMU, archive the disk plus
 `vm/OVMF_VARS.fd`, `vm/seed.img`, `vm/ssh/`, and `vm/state/`, remove the archived
@@ -149,13 +153,17 @@ This reproduces provisioning from a pinned base and a declared package set;
 package versions follow the host checkouts and available Gentoo binpackages.
 `vm/state/provisioned.json` records initial repository commits; Portage logs
 package operations in `/var/log/emerge.log` in the guest. Preserve checkout commits and local
-diffs as well if you need to reproduce a specific package build. The mutable
-disk is deliberately not a Snakemake output, so a failed job cannot delete it.
+diffs as well if you need to reproduce a specific package build. Repeating
+`setup` preserves the existing disk and firmware variables; an image provenance
+mismatch is rejected rather than replacing the disk.
 
 For offline preparation only:
 
 ```sh
-snakemake --cores 1 image
+bin/gentoo-vm download
+bin/gentoo-vm key
+bin/gentoo-vm seed
+bin/gentoo-vm image
 ```
 
 This creates the verified disk, SSH key and seed without booting or cloning
@@ -180,8 +188,4 @@ Validation commands:
 
 ```sh
 python -m unittest discover -s vm/tests -v
-snakemake --cores 1 --dry-run
 ```
-
-If running inside a sandbox with a read-only home cache, prefix Snakemake with
-`XDG_CACHE_HOME=/tmp/gentoo-snakemake-cache`.

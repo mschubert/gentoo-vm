@@ -41,13 +41,10 @@ class DiskSafety(unittest.TestCase):
         self.workspace.image()
         original = vm.digest(self.workspace.disk)
         (self.root / "vm/OVMF_VARS.fd").write_bytes(b"changed by guest")
-        # Snakemake removes/rebuilds the ready stamp, not provenance or disk.
-        (self.state / "image.ready").unlink()
         with patch.object(vm, "run", side_effect=AssertionError("must not recreate the disk")):
             self.workspace.image()
         self.assertEqual(vm.digest(self.workspace.disk), original)
         self.assertEqual((self.root / "vm/OVMF_VARS.fd").read_bytes(), b"changed by guest")
-        self.assertTrue((self.state / "image.ready").exists())
 
     def test_changed_source_cannot_replace_existing_disk(self):
         self.workspace.image()
