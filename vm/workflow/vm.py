@@ -19,6 +19,7 @@ ROOT = Path(__file__).resolve().parents[2]
 VM = ROOT / "vm"
 STATE = VM / "state"
 KEY = VM / "ssh/id_ed25519"
+GUEST_COMMANDS = ("emerge", "eselect", "pkgdev", "pkgcheck")
 
 
 def run(args, **kwargs):
@@ -213,14 +214,23 @@ class Workspace:
     def upload(self, source, target):
         self.ssh("cat > " + shlex.quote(target), input=source)
 
-    def emerge(self, arguments):
+    def guest_command(self, command, arguments, cwd=None):
         if not self.pid():
             raise RuntimeError("VM is not running; start it with bin/gentoo-vm start")
         self.ssh_config()
         args = self.ssh_args()
         if sys.stdin.isatty() and sys.stdout.isatty():
             args.insert(1, "-t")
-        run(args + [shlex.join(["emerge", *arguments])])
+        remote = shlex.join([command, *arguments])
+        if cwd is not None:
+            directory = Path(cwd).resolve()
+            for name, repo in self.repos.items():
+                if directory.is_relative_to(repo["resolved"]):
+                    relative = directory.relative_to(repo["resolved"])
+                    guest_directory = Path("/var/db/repos") / name / relative
+                    remote = f"cd -- {shlex.quote(str(guest_directory))} && exec {remote}"
+                    break
+        run(args + [remote])
 
     def configure(self):
         if not self.pid():
@@ -252,6 +262,7 @@ class Workspace:
 
     def update(self):
         self.start()
+        self.ssh("mkdir -p /etc/portage/sets")
         self.upload((VM / "packages.txt").read_bytes(), "/etc/portage/sets/ebuild-dev")
         self.ssh("emerge --update --deep --newuse --getbinpkg @ebuild-dev && fstrim -v /")
         inventory = self.ssh("qlist -Iv 2>/dev/null || find /var/db/pkg -mindepth 2 -maxdepth 2 -type d", capture_output=True, text=True).stdout
@@ -305,19 +316,21 @@ class Workspace:
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=["download", "key", "seed", "image", "setup", "start", "configure", "stop", "update", "trim", "compact", "status", "refresh", "emerge"])
-    parser.add_argument("arguments", nargs=argparse.REMAINDER, help="arguments passed to emerge")
+    parser.add_argument("action", choices=["download", "key", "seed", "image", "setup", "start", "configure", "stop", "update", "trim", "compact", "status", "refresh", *GUEST_COMMANDS])
+    parser.add_argument("arguments", nargs=argparse.REMAINDER, help="arguments passed to the guest command")
     args = parser.parse_args()
-    if args.action != "emerge" and args.arguments:
+    if args.action not in GUEST_COMMANDS and args.arguments:
         parser.error(f"{args.action} does not accept additional arguments")
+    invocation_directory = Path.cwd()
     os.chdir(ROOT)
     STATE.mkdir(parents=True, exist_ok=True)
     # Also serializes direct helper invocations against Snakemake actions.
     with (STATE / "workflow.lock").open("w") as handle:
         fcntl.flock(handle, fcntl.LOCK_EX)
         workspace = Workspace()
-        if args.action == "emerge":
-            workspace.emerge(args.arguments)
+        if args.action in GUEST_COMMANDS:
+            directory = invocation_directory if args.action in ("pkgdev", "pkgcheck") else None
+            workspace.guest_command(args.action, args.arguments, cwd=directory)
         else:
             getattr(workspace, args.action)()
 

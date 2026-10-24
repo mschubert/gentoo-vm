@@ -62,13 +62,28 @@ The executable wrappers in `bin/` also work from other directories:
 ./bin/gentoo-vm configure  # repair mounts/profile in an already-running VM
 ./bin/gentoo-vm status
 ./bin/emerge --ask --verbose dev-lang/python
+./bin/eselect profile list
+./bin/pkgdev --help
+./bin/pkgcheck --help
 ```
 
-`gentoo-vm` passes its arguments to `vm/workflow/vm.py`. `bin/emerge` runs
-Gentoo's `emerge` over SSH in the running VM, preserves its arguments and exit
-status, and supports interactive prompts in a terminal. It reports an error
-if the VM is stopped. Add this workspace's `bin/` directory to your `PATH` to
-invoke the wrappers by name.
+`gentoo-vm` passes its arguments to `vm/workflow/vm.py`. The `emerge`, `eselect`,
+`pkgdev`, and `pkgcheck` wrappers execute their commands over SSH in the running
+VM, preserve arguments and exit status, and support interactive terminal
+prompts. They report an error if the VM is stopped. Add this workspace's `bin/`
+directory to your `PATH` to invoke the wrappers by name.
+
+`eselect`, `pkgdev`, and `pkgcheck` are included in `vm/packages.txt`. Install
+new additions into an existing VM with `bin/gentoo-vm update` (or the Snakemake
+`update_packages` rule). Gentoo's [standard Git workflow](https://wiki.gentoo.org/wiki/Standard_git_workflow)
+recommends pkgcheck for QA scanning and pkgdev for development tasks.
+
+When invoked inside a host repository, `pkgdev` and `pkgcheck` run from the
+corresponding directory in `/var/db/repos/` (including `sci` → `science`). For
+example, run `pkgcheck scan .` from a package directory. These wrappers retain
+the read-only repository mounts: writing manifests or commits requires a
+writable checkout in the guest. Git-based operations also need a checkout with
+its Git metadata available; the host submodules' parent `.git/` is not shared.
 
 `gentoo-vm start` waits for cloud-init, mounts the repositories, and configures
 Portage before returning. `configure` repeats those steps in a running VM
