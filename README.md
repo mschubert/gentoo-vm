@@ -127,8 +127,8 @@ passes your ebuild tests.
 This reproduces provisioning from a pinned base and a declared package set;
 package versions follow the host checkouts and available Gentoo binpackages.
 Portage logs package operations in `/var/log/emerge.log` in the guest. Repeating
-`setup` preserves the existing disk and firmware variables; an image provenance
-mismatch is rejected rather than replacing the disk.
+`setup` preserves any existing disk and firmware variables, even after changing
+the upstream image lock or configured disk size.
 
 To prepare the image without booting the VM:
 

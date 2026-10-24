@@ -41,22 +41,16 @@ class DiskSafety(unittest.TestCase):
         self.workspace.image()
         original = vm.digest(self.workspace.disk)
         (self.root / "vm/OVMF_VARS.fd").write_bytes(b"changed by guest")
+        self.workspace.lock["sha256"] = "0" * 64
+        self.workspace.config["disk_size"] = "64M"
         with patch.object(vm, "run", side_effect=AssertionError("must not recreate the disk")):
             self.workspace.image()
         self.assertEqual(vm.digest(self.workspace.disk), original)
         self.assertEqual((self.root / "vm/OVMF_VARS.fd").read_bytes(), b"changed by guest")
 
-    def test_changed_source_cannot_replace_existing_disk(self):
-        self.workspace.image()
-        original = vm.digest(self.workspace.disk)
-        self.workspace.lock["sha256"] = "0" * 64
-        with self.assertRaisesRegex(RuntimeError, "preserved"):
-            self.workspace.image()
-        self.assertEqual(vm.digest(self.workspace.disk), original)
-
-    def test_unknown_disk_is_never_adopted_or_overwritten(self):
+    def test_existing_disk_is_preserved_without_metadata(self):
         self.workspace.disk.write_bytes(b"existing user disk")
-        with self.assertRaisesRegex(RuntimeError, "provenance"):
+        with patch.object(vm, "run", side_effect=AssertionError("must not touch an existing disk")):
             self.workspace.image()
         self.assertEqual(self.workspace.disk.read_bytes(), b"existing user disk")
 

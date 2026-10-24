@@ -179,8 +179,11 @@ class Workspace:
             "runcmd": [["systemctl", "enable", "--now", "sshd.service"]],
         }
         (directory / "user-data").write_text("#cloud-config\n" + yaml.safe_dump(data))
-        (directory / "meta-data").write_text(yaml.safe_dump({
-            "instance-id": "ebuild-dev-" + self.lock["sha256"][:16], "local-hostname": "gentoo-dev"}))
+        metadata = directory / "meta-data"
+        # Keep the instance identity stable when selecting a new upstream image.
+        if not metadata.exists():
+            metadata.write_text(yaml.safe_dump({
+                "instance-id": "ebuild-dev", "local-hostname": "gentoo-dev"}))
         temporary = VM / "seed.img.tmp"
         with temporary.open("wb") as handle:
             handle.truncate(4 * 1024 * 1024)
@@ -189,11 +192,7 @@ class Workspace:
         temporary.replace(VM / "seed.img")
 
     def image(self):
-        marker = STATE / "image.json"
-        provenance = {"image": str(self.disk), "source": self.lock, "disk_size": self.config["disk_size"]}
         if self.disk.exists():
-            if not marker.exists() or read_json(marker) != provenance:
-                raise RuntimeError("Existing disk has different/unknown provenance. Use a new image path; the disk was preserved.")
             return
         if digest(self.base) != self.lock["sha256"]:
             raise RuntimeError("Cached base checksum mismatch")
@@ -203,7 +202,6 @@ class Workspace:
         run(["qemu-img", "resize", "-f", "qcow2", temp, self.config["disk_size"]])
         shutil.copyfile(self.config["firmware_vars"], VM / "OVMF_VARS.fd")
         temp.replace(self.disk)
-        write_json(marker, provenance)
 
     def pid(self):
         try:
@@ -449,7 +447,7 @@ class Workspace:
         if not checksum:
             raise RuntimeError("Could not parse image SHA256")
         write_json(VM / "image.lock.json", {"url": url, "sha256": checksum[1], "size": int(match[2])})
-        print("Source lock updated. Existing disks are preserved; use a new image path and archive vm/state/image.json to replace one.")
+        print("Source lock updated. Existing disks are preserved; the new source applies when creating a disk.")
 
 
 def main():

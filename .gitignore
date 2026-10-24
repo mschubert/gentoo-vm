@@ -4,5 +4,4 @@
 !/vm/vm-config.yaml
 !/vm/packages.txt
 !/vm/image.lock.json
-/.snakemake/
 **/__pycache__/
