@@ -46,6 +46,20 @@ snakemake --cores 1 compact           # optional offline sparse rewrite; needs s
 snakemake --cores 1 status
 ```
 
+The executable wrappers in `bin/` also work from other directories:
+
+```sh
+./bin/gentoo-vm start
+./bin/gentoo-vm status
+./bin/emerge --ask --verbose dev-lang/python
+```
+
+`gentoo-vm` passes its arguments to `vm/workflow/vm.py`. `bin/emerge` runs
+Gentoo's `emerge` over SSH in the running VM, preserves its arguments and exit
+status, and supports interactive prompts in a terminal. It reports an error
+if the VM is stopped. Add this workspace's `bin/` directory to your `PATH` to
+invoke the wrappers by name.
+
 Package atoms are installed as the Portage set `@ebuild-dev`, recorded in
 `@world` so `emerge --depclean` preserves them. Package updates prefer compatible
 Gentoo binaries and build from source when necessary. They use the current local

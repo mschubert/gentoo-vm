@@ -238,6 +238,15 @@ class Workspace:
     def upload(self, source, target):
         self.ssh("cat > " + shlex.quote(target), input=source)
 
+    def emerge(self, arguments):
+        if not self.pid():
+            raise RuntimeError("VM is not running; start it with bin/gentoo-vm start")
+        self.ssh_config()
+        args = self.ssh_args()
+        if sys.stdin.isatty() and sys.stdout.isatty():
+            args.insert(1, "-t")
+        run(args + [shlex.join(["emerge", *arguments])])
+
     def setup(self):
         self.start()
         self.ssh("cloud-init status --wait")
@@ -313,18 +322,28 @@ class Workspace:
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=["download", "key", "seed", "image", "repositories", "setup", "start", "stop", "update", "trim", "compact", "status", "refresh"])
+    parser.add_argument("action", choices=["download", "key", "seed", "image", "repositories", "setup", "start", "stop", "update", "trim", "compact", "status", "refresh", "emerge"])
+    parser.add_argument("arguments", nargs=argparse.REMAINDER, help="arguments passed to emerge")
     args = parser.parse_args()
+    if args.action != "emerge" and args.arguments:
+        parser.error(f"{args.action} does not accept additional arguments")
     os.chdir(ROOT)
     STATE.mkdir(parents=True, exist_ok=True)
     # Also serializes direct helper invocations against Snakemake actions.
     with (STATE / "workflow.lock").open("w") as handle:
         fcntl.flock(handle, fcntl.LOCK_EX)
-        getattr(Workspace(), args.action)()
+        workspace = Workspace()
+        if args.action == "emerge":
+            workspace.emerge(args.arguments)
+        else:
+            getattr(workspace, args.action)()
 
 
 if __name__ == "__main__":
     try:
         main()
-    except (RuntimeError, subprocess.CalledProcessError) as error:
+    except RuntimeError as error:
         sys.exit(str(error))
+    except subprocess.CalledProcessError as error:
+        print(error, file=sys.stderr)
+        sys.exit(error.returncode)
