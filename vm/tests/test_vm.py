@@ -78,6 +78,18 @@ class DiskSafety(unittest.TestCase):
                 with self.assertRaisesRegex(RuntimeError, "Stop the VM"):
                     self.workspace.compact()
 
+    def test_missing_submodule_fails_without_cloning_or_starting_vm(self):
+        self.workspace.disk.touch()
+        vm.KEY.parent.mkdir()
+        vm.KEY.touch()
+        self.workspace.repos = {"gentoo": {"resolved": self.root / "gentoo"}}
+        with patch.object(vm, "run") as run, patch.object(self.workspace, "ssh_config") as ssh_config:
+            with self.assertRaisesRegex(RuntimeError, "git submodule update --init --recursive"):
+                self.workspace.start()
+            run.assert_not_called()
+            ssh_config.assert_not_called()
+        self.assertFalse((self.root / "gentoo").exists())
+
     def test_compact_preserves_guest_visible_disk_contents(self):
         self.workspace.image()
         subprocess.run(["qemu-io", "-f", "qcow2", "-c", "write -P 0x5a 1M 1M", self.workspace.disk], check=True, capture_output=True)

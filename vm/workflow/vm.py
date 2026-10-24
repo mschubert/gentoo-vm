@@ -140,35 +140,6 @@ class Workspace:
         write_json(marker, provenance)
         (STATE / "image.ready").touch()
 
-    def repositories(self):
-        revisions = {}
-        for name, repo in self.repos.items():
-            path = repo["resolved"]
-            if not path.exists():
-                # Clone into a sibling temporary directory so a failed fetch
-                # cannot leave a broken checkout at the configured path.
-                temporary = path.with_name(path.name + ".clone-tmp")
-                if temporary.exists():
-                    raise RuntimeError(f"Inspect/remove incomplete checkout {temporary} before retrying")
-                try:
-                    if "revision" in repo:
-                        run(["git", "init", "-b", "ebuild-dev", temporary])
-                        run(["git", "-C", temporary, "remote", "add", "origin", repo["url"]])
-                        run(["git", "-C", temporary, "fetch", "--depth", "1", "origin", repo["revision"]])
-                        run(["git", "-C", temporary, "checkout", "-B", "ebuild-dev", "FETCH_HEAD"])
-                    else:
-                        run(["git", "clone", "--depth", "1", repo["url"], temporary])
-                except subprocess.CalledProcessError:
-                    # This directory was created by this attempt and contains
-                    # no pre-existing user work.
-                    shutil.rmtree(temporary, ignore_errors=True)
-                    raise
-                temporary.replace(path)
-            if (path / "profiles/repo_name").read_text().strip() != name:
-                raise RuntimeError(f"Wrong repository at {path}; expected {name}")
-            revisions[name] = run(["git", "-C", path, "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
-        write_json(STATE / "repositories.json", revisions)
-
     def pid(self):
         try:
             pid = int((STATE / "qemu.pid").read_text())
@@ -209,8 +180,11 @@ class Workspace:
         if not KEY.exists():
             raise RuntimeError("SSH private key missing; restore vm/ssh/id_ed25519 from your backup")
         for name, repo in self.repos.items():
-            if not (repo["resolved"] / "profiles/repo_name").is_file():
-                raise RuntimeError(f"Missing checkout {name}; run snakemake --cores 1 repositories")
+            repo_name = repo["resolved"] / "profiles/repo_name"
+            if not repo_name.is_file():
+                raise RuntimeError(f"Missing checkout {name}; run git submodule update --init --recursive")
+            if repo_name.read_text().strip() != name:
+                raise RuntimeError(f"Wrong repository at {repo['resolved']}; expected {name}")
         self.ssh_config()
         signature = hashlib.sha256(json.dumps(self.qemu_args()).encode()).hexdigest()
         if self.pid() and (not (STATE / "launch.json").exists() or read_json(STATE / "launch.json") != signature):
@@ -322,7 +296,7 @@ class Workspace:
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=["download", "key", "seed", "image", "repositories", "setup", "start", "stop", "update", "trim", "compact", "status", "refresh", "emerge"])
+    parser.add_argument("action", choices=["download", "key", "seed", "image", "setup", "start", "stop", "update", "trim", "compact", "status", "refresh", "emerge"])
     parser.add_argument("arguments", nargs=argparse.REMAINDER, help="arguments passed to emerge")
     args = parser.parse_args()
     if args.action != "emerge" and args.arguments:

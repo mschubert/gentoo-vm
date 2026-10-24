@@ -6,7 +6,3 @@
 !/vm/image.lock.json
 /.snakemake/
 **/__pycache__/
-/gentoo/
-/guru/
-/sci/
-/mschubert/

@@ -12,21 +12,25 @@ Edit [vm/vm-config.yaml](vm/vm-config.yaml) for memory, CPU count, SSH port, fir
 checkout paths, then run from this directory:
 
 ```sh
+git submodule update --init --recursive
 snakemake --cores 1 setup
 ssh -F vm/ssh/config gentoo-dev
 ```
 
 `setup` downloads and verifies the pinned official cloud-init image, creates a
 standalone sparse 80 GiB qcow2 disk and fresh UEFI variables, generates a local
-Ed25519 SSH key and a NoCloud seed, creates missing checkouts, boots QEMU, waits
+Ed25519 SSH key and a NoCloud seed, boots QEMU, waits
 for cloud-init, mounts the repositories, and installs the packages in
 [vm/packages.txt](vm/packages.txt). The VM stays running. SSH is forwarded only on
 `127.0.0.1:2222`, with key authentication and a dedicated known-hosts file.
 The private key is `vm/ssh/id_ed25519`; preserve it alongside the disk.
 
-Existing checkouts and their uncommitted edits are preserved. The missing main
-`gentoo` checkout is created at the commit pinned in `vm/vm-config.yaml`. The local
-`sci` directory has Portage repository name `science`. Each checkout is exported
+The `gentoo`, `guru`, `sci`, and `mschubert` checkouts are Git submodules whose
+commits are recorded by the parent repository. Clone this workspace with
+`git clone --recurse-submodules`, or initialize them using the command above.
+The VM workflow requires the checkouts to exist and never clones, pulls, or
+resets them. The local `sci` directory has Portage repository name `science`.
+Each checkout is exported
 through QEMU 9p and mounted read-only at `/var/db/repos/{gentoo,guru,science,mschubert}`.
 Host edits are immediately available; build directories, distfiles, binary
 packages and the installed package database live on the guest disk. Portage
@@ -34,6 +38,11 @@ automatic repository syncing is disabled. Update/switch the host checkouts
 yourself; the VM never resets or pulls your working trees. To generate Manifests
 from the guest, copy the ebuild to a writable guest overlay first, or generate
 them using host tools.
+
+After pulling inside a submodule, use `git add gentoo guru sci mschubert` in
+the parent repository to stage the updated commit pointers. Commit those
+pointers when you want other clones to use the same revisions. Local edits
+remain visible to the VM immediately.
 
 Common operations:
 
@@ -89,7 +98,7 @@ passes your ebuild tests.
 
 This reproduces provisioning from a pinned base and a declared package set;
 package versions follow the host checkouts and available Gentoo binpackages.
-`vm/state/provisioned.json`, `repositories.json`, and `last-update.json` record
+`vm/state/provisioned.json` and `vm/state/last-update.json` record
 repository commits and update inventory. Preserve checkout commits and local
 diffs as well if you need to reproduce a specific package build. The mutable
 disk is deliberately not a Snakemake output, so a failed job cannot delete it.

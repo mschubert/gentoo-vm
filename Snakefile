@@ -32,14 +32,9 @@ rule image:
     output: "vm/state/image.ready"
     shell: "{HELPER} image"
 
-rule repositories:
-    input: "vm/vm-config.yaml"
-    output: "vm/state/repositories.json"
-    shell: "{HELPER} repositories"
-
 rule setup:
     input:
-        "vm/state/image.ready", "vm/state/repositories.json", "vm/seed.img",
+        "vm/state/image.ready", "vm/seed.img",
         "vm/packages.txt", "vm/workflow/guest-setup.sh", "vm/workflow/vm.py", "vm/vm-config.yaml"
     output: "vm/state/provisioned.json"
     shell: "{HELPER} setup"
