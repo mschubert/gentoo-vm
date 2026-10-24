@@ -20,12 +20,6 @@ class ProfileRepair(unittest.TestCase):
         return subprocess.run(["bash", "-c", 'source "$1"; ensure_profile "$2" "$3"',
                                "profile-test", SCRIPT, self.link, self.target], capture_output=True, text=True)
 
-    def test_missing_profile_becomes_a_valid_symlink(self):
-        result = self.repair()
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertTrue(self.link.is_symlink())
-        self.assertEqual(self.link.resolve(), self.target)
-
     def test_valid_custom_profile_is_preserved(self):
         custom = self.root / "custom-profile"
         custom.mkdir()

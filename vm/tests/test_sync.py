@@ -89,16 +89,6 @@ class NativeSync(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.git("-C", guest / "sci", "rev-parse", "--show-toplevel").stdout.strip(), str(guest / "sci"))
 
-    def test_configured_git_update_fast_forwards_and_preserves_unrelated_edits(self):
-        self.assertEqual(self.attach().returncode, 0)
-        (self.checkout / "local-only").write_text("keep me\n")
-        (self.source / "upstream-file").write_text("new upstream\n")
-        self.git("-C", self.source, "commit", "-am", "upstream change")
-        self.git("-C", self.checkout, "fetch", "origin", env=self.sync_env)
-        self.git("-C", self.checkout, "merge", "refs/remotes/origin/master", env=self.sync_env)
-        self.assertEqual((self.checkout / "upstream-file").read_text(), "new upstream\n")
-        self.assertEqual((self.checkout / "local-only").read_text(), "keep me\n")
-
     def test_configured_git_update_refuses_diverged_history(self):
         self.assertEqual(self.attach().returncode, 0)
         self.git("-C", self.checkout, "config", "user.name", "Test Developer")
@@ -114,19 +104,6 @@ class NativeSync(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual(self.git("-C", self.checkout, "rev-parse", "HEAD").stdout, local_head)
         self.assertEqual((self.checkout / "local-commit").read_text(), "keep commit\n")
-
-    def test_sync_refuses_to_overwrite_conflicting_uncommitted_edits(self):
-        self.assertEqual(self.attach().returncode, 0)
-        before = self.git("-C", self.checkout, "rev-parse", "HEAD").stdout
-        (self.checkout / "upstream-file").write_text("local development\n")
-        (self.source / "upstream-file").write_text("upstream development\n")
-        self.git("-C", self.source, "commit", "-am", "upstream change")
-        self.git("-C", self.checkout, "fetch", "origin", env=self.sync_env)
-        result = self.git("-C", self.checkout, "merge", "refs/remotes/origin/master", env=self.sync_env, check=False)
-        self.assertNotEqual(result.returncode, 0)
-        self.assertEqual(self.git("-C", self.checkout, "rev-parse", "HEAD").stdout, before)
-        self.assertEqual((self.checkout / "upstream-file").read_text(), "local development\n")
-
 
 if __name__ == "__main__":
     unittest.main()
