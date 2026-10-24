@@ -1,0 +1,12 @@
+/vm/*
+!/vm/workflow/
+!/vm/tests/
+!/vm/vm-config.yaml
+!/vm/packages.txt
+!/vm/image.lock.json
+/.snakemake/
+**/__pycache__/
+/gentoo/
+/guru/
+/sci/
+/mschubert/

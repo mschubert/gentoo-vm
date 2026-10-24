@@ -1,0 +1,20 @@
+# Paths are relative to this workspace. Private keys and VM state stay in vm/.
+image: vm/gentoo.qcow2
+disk_size: 80G
+memory: 4G
+cpus: 4
+ssh_port: 2222
+ssh_timeout: 900
+firmware_code: /usr/share/edk2-ovmf/x64/OVMF_CODE.4m.fd
+firmware_vars: /usr/share/edk2-ovmf/x64/OVMF_VARS.4m.fd
+# auto uses KVM if accessible, otherwise TCG. TCG package builds are slow.
+accel: auto
+repositories:
+  gentoo:
+    path: gentoo
+    url: https://github.com/gentoo/gentoo.git
+    # Pin the initial checkout. Existing worktrees are always preserved.
+    revision: 8e2b67fea798f17bc2dea9420adc8960ea59fc5d
+  guru: {path: guru, url: 'https://github.com/gentoo/guru.git'}
+  science: {path: sci, url: 'https://github.com/gentoo/sci.git'}
+  mschubert: {path: mschubert, url: 'https://github.com/mschubert/overlay.git'}

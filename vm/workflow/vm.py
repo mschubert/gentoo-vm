@@ -1,0 +1,330 @@
+#!/usr/bin/env python3
+"""Unprivileged QEMU lifecycle and provisioning for the local ebuild workspace."""
+import argparse
+import fcntl
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import shlex
+import shutil
+import subprocess
+import sys
+import time
+
+import yaml
+
+ROOT = Path(__file__).resolve().parents[2]
+VM = ROOT / "vm"
+STATE = VM / "state"
+KEY = VM / "ssh/id_ed25519"
+
+
+def run(args, **kwargs):
+    return subprocess.run([str(a) for a in args], check=True, **kwargs)
+
+
+def read_json(path):
+    return json.loads(path.read_text())
+
+
+def write_json(path, value):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    tmp.write_text(json.dumps(value, indent=2) + "\n")
+    tmp.replace(path)
+
+
+def digest(path):
+    with path.open("rb") as handle:
+        return hashlib.file_digest(handle, "sha256").hexdigest()
+
+
+def download(url, target):
+    target.parent.mkdir(parents=True, exist_ok=True)
+    run(["curl", "-fsSL", "--retry", "3", "--continue-at", "-", "--output", target, url])
+
+
+class Workspace:
+    def __init__(self):
+        self.config = yaml.safe_load((VM / "vm-config.yaml").read_text())
+        self.lock = read_json(VM / "image.lock.json")
+        self.disk = (ROOT / self.config["image"]).resolve()
+        self.base = VM / "cache" / self.lock["url"].rsplit("/", 1)[1]
+        self.repos = self.config["repositories"]
+        for name, repo in self.repos.items():
+            if not re.fullmatch(r"[a-zA-Z0-9_-]+", name):
+                raise ValueError(f"Invalid repository name: {name}")
+            repo["resolved"] = (ROOT / repo["path"]).resolve()
+
+    def download(self):
+        if self.base.exists() and digest(self.base) == self.lock["sha256"]:
+            return
+        partial = self.base.with_suffix(".qcow2.part")
+        if not partial.exists() or partial.stat().st_size != self.lock["size"]:
+            download(self.lock["url"], partial)
+        if partial.stat().st_size != self.lock["size"] or digest(partial) != self.lock["sha256"]:
+            partial.unlink()
+            raise RuntimeError("Image checksum/size mismatch; discarded incomplete download")
+        info = json.loads(run(["qemu-img", "info", "--output=json", partial], capture_output=True).stdout)
+        if info["format"] != "qcow2" or info.get("backing-filename"):
+            raise RuntimeError("Expected a standalone qcow2 image")
+        partial.replace(self.base)
+
+    def key(self):
+        KEY.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        KEY.parent.chmod(0o700)
+        if not KEY.exists():
+            run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", "gentoo-ebuild-dev", "-f", KEY])
+        KEY.chmod(0o600)
+        # Repair a missing public half without replacing an existing private key.
+        KEY.with_suffix(".pub").write_bytes(run(["ssh-keygen", "-y", "-f", KEY], capture_output=True).stdout)
+        self.ssh_config()
+
+    def ssh_config(self):
+        (VM / "ssh").mkdir(parents=True, exist_ok=True, mode=0o700)
+        (VM / "ssh/config").write_text(
+            "Host gentoo-dev\n"
+            "    HostName 127.0.0.1\n"
+            f"    Port {int(self.config['ssh_port'])}\n"
+            "    User root\n"
+            f"    IdentityFile {json.dumps(str(KEY))}\n"
+            f"    UserKnownHostsFile {json.dumps(str(VM / 'ssh/known_hosts'))}\n"
+            "    IdentitiesOnly yes\n"
+            "    StrictHostKeyChecking accept-new\n"
+            "    BatchMode yes\n"
+            "    ConnectTimeout 5\n"
+        )
+
+    def seed(self):
+        directory = VM / "seed"
+        directory.mkdir(parents=True, exist_ok=True)
+        data = {
+            "hostname": "gentoo-dev", "manage_etc_hosts": True,
+            "disable_root": False, "ssh_pwauth": False,
+            "users": [{"name": "root", "lock_passwd": True,
+                       "ssh_authorized_keys": [KEY.with_suffix('.pub').read_text().strip()]}],
+            "growpart": {"mode": "auto", "devices": ["/"], "ignore_growroot_disabled": True},
+            "resize_rootfs": True,
+            "runcmd": [["sh", "-c",
+                        "if [ -d /run/systemd/system ]; then systemctl enable --now sshd.service; "
+                        "else rc-update add sshd default && rc-service sshd start; fi"]],
+        }
+        (directory / "user-data").write_text("#cloud-config\n" + yaml.safe_dump(data))
+        (directory / "meta-data").write_text(yaml.safe_dump({
+            "instance-id": "ebuild-dev-" + self.lock["sha256"][:16], "local-hostname": "gentoo-dev"}))
+        temporary = VM / "seed.img.tmp"
+        with temporary.open("wb") as handle:
+            handle.truncate(4 * 1024 * 1024)
+        run(["mkfs.vfat", "-n", "CIDATA", temporary], stdout=subprocess.DEVNULL)
+        run(["mcopy", "-i", temporary, directory / "user-data", directory / "meta-data", "::"])
+        temporary.replace(VM / "seed.img")
+
+    def image(self):
+        marker = STATE / "image.json"
+        provenance = {"image": str(self.disk), "source": self.lock, "disk_size": self.config["disk_size"]}
+        if self.disk.exists():
+            if not marker.exists() or read_json(marker) != provenance:
+                raise RuntimeError("Existing disk has different/unknown provenance. Use a new image path; the disk was preserved.")
+            (STATE / "image.ready").touch()
+            return
+        if digest(self.base) != self.lock["sha256"]:
+            raise RuntimeError("Cached base checksum mismatch")
+        self.disk.parent.mkdir(parents=True, exist_ok=True)
+        temp = self.disk.with_suffix(".qcow2.tmp")
+        run(["qemu-img", "convert", "-f", "qcow2", "-O", "qcow2", self.base, temp])
+        run(["qemu-img", "resize", "-f", "qcow2", temp, self.config["disk_size"]])
+        shutil.copyfile(self.config["firmware_vars"], VM / "OVMF_VARS.fd")
+        temp.replace(self.disk)
+        write_json(marker, provenance)
+        (STATE / "image.ready").touch()
+
+    def repositories(self):
+        revisions = {}
+        for name, repo in self.repos.items():
+            path = repo["resolved"]
+            if not path.exists():
+                # Clone into a sibling temporary directory so a failed fetch
+                # cannot leave a broken checkout at the configured path.
+                temporary = path.with_name(path.name + ".clone-tmp")
+                if temporary.exists():
+                    raise RuntimeError(f"Inspect/remove incomplete checkout {temporary} before retrying")
+                try:
+                    if "revision" in repo:
+                        run(["git", "init", "-b", "ebuild-dev", temporary])
+                        run(["git", "-C", temporary, "remote", "add", "origin", repo["url"]])
+                        run(["git", "-C", temporary, "fetch", "--depth", "1", "origin", repo["revision"]])
+                        run(["git", "-C", temporary, "checkout", "-B", "ebuild-dev", "FETCH_HEAD"])
+                    else:
+                        run(["git", "clone", "--depth", "1", repo["url"], temporary])
+                except subprocess.CalledProcessError:
+                    # This directory was created by this attempt and contains
+                    # no pre-existing user work.
+                    shutil.rmtree(temporary, ignore_errors=True)
+                    raise
+                temporary.replace(path)
+            if (path / "profiles/repo_name").read_text().strip() != name:
+                raise RuntimeError(f"Wrong repository at {path}; expected {name}")
+            revisions[name] = run(["git", "-C", path, "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
+        write_json(STATE / "repositories.json", revisions)
+
+    def pid(self):
+        try:
+            pid = int((STATE / "qemu.pid").read_text())
+            cmdline = Path(f"/proc/{pid}/cmdline").read_bytes().split(b"\0")
+            if b"gentoo-ebuild-dev" in cmdline and any(b"qemu-system" in arg for arg in cmdline[:1]):
+                return pid
+        except (FileNotFoundError, ValueError, ProcessLookupError):
+            pass
+        return None
+
+    def qemu_args(self):
+        accel = self.config["accel"]
+        if accel == "auto":
+            accel = "kvm" if os.access("/dev/kvm", os.R_OK | os.W_OK) else "tcg"
+        args = ["qemu-system-x86_64", "-name", "gentoo-ebuild-dev", "-machine", "q35",
+                "-accel", accel, "-cpu", "host" if accel == "kvm" else "max",
+                "-smp", str(self.config["cpus"]), "-m", str(self.config["memory"]),
+                "-display", "none", "-monitor", "none", "-serial", f"file:{STATE / 'console.log'}",
+                "-daemonize", "-pidfile", str(STATE / "qemu.pid"),
+                "-netdev", f"user,id=net0,hostfwd=tcp:127.0.0.1:{int(self.config['ssh_port'])}-:22",
+                "-device", "virtio-net-pci,netdev=net0", "-device", "virtio-rng-pci",
+                "-drive", f"file={self.escape(self.disk)},if=virtio,format=qcow2,discard=unmap,detect-zeroes=unmap",
+                "-drive", f"file={self.escape(VM / 'seed.img')},if=virtio,format=raw,readonly=on",
+                "-drive", f"file={self.escape(self.config['firmware_code'])},if=pflash,format=raw,unit=0,readonly=on",
+                "-drive", f"file={self.escape(VM / 'OVMF_VARS.fd')},if=pflash,format=raw,unit=1"]
+        for name, repo in self.repos.items():
+            args += ["-fsdev", f"local,id=repo_{name},path={self.escape(repo['resolved'])},security_model=none,readonly=on",
+                     "-device", f"virtio-9p-pci,fsdev=repo_{name},mount_tag=repo_{name}"]
+        return args
+
+    @staticmethod
+    def escape(value):
+        return str(value).replace(",", ",,")
+
+    def start(self):
+        if not self.disk.exists():
+            raise RuntimeError("Disk missing; run snakemake --cores 1 setup")
+        if not KEY.exists():
+            raise RuntimeError("SSH private key missing; restore vm/ssh/id_ed25519 from your backup")
+        for name, repo in self.repos.items():
+            if not (repo["resolved"] / "profiles/repo_name").is_file():
+                raise RuntimeError(f"Missing checkout {name}; run snakemake --cores 1 repositories")
+        self.ssh_config()
+        signature = hashlib.sha256(json.dumps(self.qemu_args()).encode()).hexdigest()
+        if self.pid() and (not (STATE / "launch.json").exists() or read_json(STATE / "launch.json") != signature):
+            raise RuntimeError("QEMU configuration changed while running; run stop before start/setup")
+        if not self.pid():
+            (STATE / "qemu.pid").unlink(missing_ok=True)
+            run(self.qemu_args())
+            write_json(STATE / "launch.json", signature)
+        deadline = time.monotonic() + int(self.config["ssh_timeout"])
+        while time.monotonic() < deadline:
+            if not self.pid():
+                raise RuntimeError(f"QEMU exited; see {STATE / 'console.log'}")
+            result = subprocess.run(self.ssh_args() + ["true"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            if result.returncode == 0:
+                return
+            time.sleep(2)
+        raise RuntimeError(f"SSH did not become ready; see {STATE / 'console.log'}")
+
+    def ssh_args(self):
+        return ["ssh", "-F", str(VM / "ssh/config"), "gentoo-dev"]
+
+    def ssh(self, command, **kwargs):
+        return run(self.ssh_args() + [command], **kwargs)
+
+    def upload(self, source, target):
+        self.ssh("cat > " + shlex.quote(target), input=source)
+
+    def setup(self):
+        self.start()
+        self.ssh("cloud-init status --wait")
+        repos_conf = "[DEFAULT]\nmain-repo = gentoo\n\n"
+        for name in self.repos:
+            repos_conf += f"[{name}]\nlocation = /var/db/repos/{name}\nauto-sync = no\npriority = {0 if name == 'gentoo' else 50}\n\n"
+        self.upload(repos_conf.encode(), "/root/ebuild-dev-repos.conf")
+        self.upload(("\n".join(self.repos) + "\n").encode(), "/root/ebuild-dev-repositories")
+        self.upload((VM / "packages.txt").read_bytes(), "/root/ebuild-dev-packages")
+        self.upload((VM / "workflow/guest-setup.sh").read_bytes(), "/root/ebuild-dev-setup.sh")
+        self.ssh("bash /root/ebuild-dev-setup.sh")
+        write_json(STATE / "provisioned.json", {
+            "source": self.lock, "packages_sha256": digest(VM / "packages.txt"),
+            "repositories": self.revisions(),
+        })
+
+    def revisions(self):
+        return {name: run(["git", "-C", repo["resolved"], "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
+                for name, repo in self.repos.items()}
+
+    def update(self):
+        self.start()
+        self.upload((VM / "packages.txt").read_bytes(), "/etc/portage/sets/ebuild-dev")
+        self.ssh("emerge --update --deep --newuse --getbinpkg @ebuild-dev && fstrim -v /")
+        inventory = self.ssh("qlist -Iv 2>/dev/null || find /var/db/pkg -mindepth 2 -maxdepth 2 -type d", capture_output=True, text=True).stdout
+        write_json(STATE / "last-update.json", {"packages": inventory, "repositories": self.revisions()})
+
+    def stop(self):
+        if not self.pid():
+            return
+        self.ssh("nohup sh -c 'sleep 1; poweroff' >/dev/null 2>&1 </dev/null &")
+        deadline = time.monotonic() + 180
+        while self.pid() and time.monotonic() < deadline:
+            time.sleep(1)
+        if self.pid():
+            raise RuntimeError("Guest did not shut down; inspect the console. No forced power-off was performed.")
+
+    def trim(self):
+        self.start()
+        self.ssh("fstrim -v /")
+
+    def compact(self):
+        if self.pid():
+            raise RuntimeError("Stop the VM first (run trim before stop to discard free blocks)")
+        temp = self.disk.with_suffix(".compact.qcow2")
+        if temp.exists():
+            raise RuntimeError(f"Inspect/remove leftover {temp} before retrying")
+        run(["qemu-img", "check", "-f", "qcow2", self.disk])
+        run(["qemu-img", "convert", "-f", "qcow2", "-O", "qcow2", "-S", "4k", self.disk, temp])
+        run(["qemu-img", "check", "-f", "qcow2", temp])
+        temp.replace(self.disk)
+
+    def status(self):
+        print(f"QEMU PID: {self.pid() or 'stopped'}")
+        print(f"Provisioned: {(STATE / 'provisioned.json').exists()}")
+        if self.disk.exists() and not self.pid():
+            run(["qemu-img", "info", self.disk])
+
+    def refresh(self):
+        # Explicitly update the source lock only; never replace a working disk.
+        latest = subprocess.check_output(["curl", "-fsSL", "https://distfiles.gentoo.org/releases/amd64/autobuilds/latest-di-amd64-cloudinit.txt"], text=True)
+        match = re.search(r"^(\d{8}T\d{6}Z/di-amd64-cloudinit-\d{8}T\d{6}Z\.qcow2) (\d+)$", latest, re.M)
+        if not match:
+            raise RuntimeError("Could not parse Gentoo latest image metadata")
+        url = "https://distfiles.gentoo.org/releases/amd64/autobuilds/" + match[1]
+        sums = subprocess.check_output(["curl", "-fsSL", url + ".sha256"], text=True)
+        checksum = re.search(r"^([0-9a-f]{64})  " + re.escape(url.rsplit("/", 1)[1]) + r"$", sums, re.M)
+        if not checksum:
+            raise RuntimeError("Could not parse image SHA256")
+        write_json(VM / "image.lock.json", {"url": url, "sha256": checksum[1], "size": int(match[2])})
+        print("Source lock updated. Existing disks are preserved; use a new image path and archive vm/state/image.json to replace one.")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("action", choices=["download", "key", "seed", "image", "repositories", "setup", "start", "stop", "update", "trim", "compact", "status", "refresh"])
+    args = parser.parse_args()
+    os.chdir(ROOT)
+    STATE.mkdir(parents=True, exist_ok=True)
+    # Also serializes direct helper invocations against Snakemake actions.
+    with (STATE / "workflow.lock").open("w") as handle:
+        fcntl.flock(handle, fcntl.LOCK_EX)
+        getattr(Workspace(), args.action)()
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (RuntimeError, subprocess.CalledProcessError) as error:
+        sys.exit(str(error))
