@@ -87,6 +87,7 @@ gentoo-vm compact           # optional offline sparse rewrite; needs spare host 
 The `emerge`, `ebuild`, `eselect`, `pkgdev`, and `pkgcheck` wrappers execute commands over
 SSH in the running VM, preserve arguments and exit status, and support
 interactive terminal prompts. They report an error if the VM is stopped.
+`emerge` and `ebuild` also forward locally set `FEATURES`, `USE`, and `MAKEOPTS`.
 Guest commands and `configure` connect directly over SSH and work even when a
 sandbox cannot see the host's QEMU process. VM management requires visibility of
 the recorded QEMU PID; if it cannot be verified, run management commands from the
@@ -108,12 +109,20 @@ describes pkgcheck for QA scanning and pkgdev for development tasks.
 The atoms in `vm/packages.txt` form the Portage set `@ebuild-dev`, selected in
 `@world` so `emerge --depclean` preserves them. Guest configuration enables both
 stable `amd64` and testing `~amd64` keywords, with Python 3.13, 3.14, and 3.15
-targets enabled and 3.14 as the single target. After editing the list, run
-`gentoo-vm configure`, then use the baseline update command above to install
-additions and update their dependencies. Removing an atom does not automatically
+targets enabled and 3.14 as the default interpreter and single target. After
+editing the list, run `gentoo-vm configure`, then use the baseline update command
+above to install additions and update their dependencies. Removing an atom does not automatically
 uninstall it. The example update commands and `setup` use `--getbinpkg` to request
 compatible Gentoo binaries, with source builds when necessary. `emerge --sync`
 updates repositories; package updates use their current contents.
+Local development binpackages can be unsigned; the configured Gentoo binary
+repository verifies downloaded package signatures.
+Guest builds default `OMP_NUM_THREADS`, `OPENBLAS_NUM_THREADS`,
+`NUMEXPR_NUM_THREADS`, and `NUMBA_NUM_THREADS` to one. This limits numerical-library
+threads and OpenBLAS's virtual buffer reservations while retaining the kernel's
+default memory overcommit policy. Compiler parallelism is controlled separately
+by `MAKEOPTS`. The `emerge` and `ebuild` wrappers forward these thread variables
+when set locally, for example `OMP_NUM_THREADS=2 ebuild package.ebuild clean test`.
 
 QEMU uses `discard=unmap,detect-zeroes=unmap`. Provisioning runs `fstrim /`, and
 the guest's weekly `fstrim.timer` is enabled. `trim` starts the VM if needed and

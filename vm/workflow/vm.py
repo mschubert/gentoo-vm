@@ -314,6 +314,13 @@ class Workspace:
             arguments = [str(self.guest_path(Path(cwd) / arg) or arg) if arg.endswith(".ebuild") else arg
                          for arg in arguments]
         remote = shlex.join([command, *arguments])
+        if command in ("emerge", "ebuild"):
+            variables = ("FEATURES", "USE", "MAKEOPTS", "OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS",
+                         "NUMEXPR_NUM_THREADS", "NUMBA_NUM_THREADS")
+            environment = [f"{name}={os.environ[name]}" for name in variables
+                           if name in os.environ]
+            if environment:
+                remote = shlex.join(["env", *environment]) + " " + remote
         if cwd is not None and (directory := self.guest_path(cwd)) is not None:
             remote = f"cd -- {shlex.quote(str(directory))} && exec {remote}"
         run(args + [remote])

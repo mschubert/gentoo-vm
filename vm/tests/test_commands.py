@@ -1,5 +1,6 @@
 """Command forwarding and stopped-VM behavior without starting a guest."""
 import importlib.util
+import os
 from pathlib import Path
 import shlex
 import subprocess
@@ -16,6 +17,9 @@ SPEC.loader.exec_module(vm)
 class GuestCommand(unittest.TestCase):
     def setUp(self):
         self.workspace = vm.Workspace.__new__(vm.Workspace)
+        environment = patch.dict(os.environ, clear=True)
+        environment.start()
+        self.addCleanup(environment.stop)
 
     def test_ssh_failure_is_propagated_without_inspecting_or_starting_vm(self):
         failure = subprocess.CalledProcessError(255, ["ssh"])
@@ -44,6 +48,27 @@ class GuestCommand(unittest.TestCase):
                     self.assertEqual(command[:-1], ["ssh", "-A", "gentoo-dev"] if name == "pkgdev"
                                      else ["ssh", "gentoo-dev"])
                     self.assertEqual(shlex.split(command[-1]), [name, *arguments])
+
+    def test_portage_environment_is_forwarded_as_literal_values(self):
+        environment = {"FEATURES": "test -network-sandbox", "USE": "test $(touch /tmp/should-not-exist)",
+                       "MAKEOPTS": "-j2", "OMP_NUM_THREADS": "2", "OPENBLAS_NUM_THREADS": "3",
+                       "NUMEXPR_NUM_THREADS": "4", "NUMBA_NUM_THREADS": "5",
+                       "SECRET_TOKEN": "must not be forwarded"}
+        with patch.dict(os.environ, environment, clear=True), \
+             patch.object(self.workspace, "ssh_config"), \
+             patch.object(self.workspace, "ssh_args", return_value=["ssh", "gentoo-dev"]), \
+             patch.object(vm.sys.stdin, "isatty", return_value=False), \
+             patch.object(vm, "run") as run:
+            for name in vm.GUEST_COMMANDS:
+                with self.subTest(command=name):
+                    self.workspace.guest_command(name, ["--help"])
+                    expected = [name, "--help"]
+                    if name in ("emerge", "ebuild"):
+                        expected = ["env", *[f"{key}={environment[key]}" for key in
+                                            ("FEATURES", "USE", "MAKEOPTS", "OMP_NUM_THREADS",
+                                             "OPENBLAS_NUM_THREADS", "NUMEXPR_NUM_THREADS",
+                                             "NUMBA_NUM_THREADS")], *expected]
+                    self.assertEqual(shlex.split(run.call_args.args[0][-1]), expected)
 
     def test_repository_directory_is_mapped_with_literal_spaces_and_quotes(self):
         with tempfile.TemporaryDirectory() as directory:

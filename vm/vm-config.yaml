@@ -1,7 +1,7 @@
 # Paths are relative to this workspace. Private keys and VM state stay in vm/.
 image: vm/gentoo.qcow2
 disk_size: 80G
-memory: 4G
+memory: 8G
 cpus: 8
 ssh_port: 2222
 ssh_timeout: 900
