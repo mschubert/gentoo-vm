@@ -1,4 +1,4 @@
-# Portage atoms installed into @ebuild-dev and protected by @world.
+# Development baseline selected by setup as @ebuild-dev.
 llvm-core/clang
 llvm-core/llvm
 dev-lang/python:3.13

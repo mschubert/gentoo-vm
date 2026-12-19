@@ -24,7 +24,7 @@ ssh -F vm/ssh/config gentoo-dev
 standalone sparse qcow2 disk (80 GiB by default) and fresh UEFI variables,
 generates a local Ed25519 SSH key and a NoCloud seed, boots QEMU, waits for
 cloud-init, mounts the repositories, and installs the packages in
-[vm/packages.txt](vm/packages.txt). The VM stays running. SSH is forwarded only on
+[vm/portage/sets/ebuild-dev](vm/portage/sets/ebuild-dev). The VM stays running. SSH is forwarded only on
 `127.0.0.1:2222` by default, with key authentication and a dedicated known-hosts file.
 The private key is `vm/ssh/id_ed25519`; preserve it alongside the disk.
 
@@ -33,7 +33,7 @@ mounts. The guest uses the fstab entries written during setup. If a mount is
 missing, the VM stays running for repair. `gentoo-vm configure` waits for
 cloud-init, configures mounts and Portage, and refreshes the baseline package set
 without installing packages. Use it after changing repository configuration or
-`vm/packages.txt`, or to repair missing mounts or an invalid profile. Valid profile
+`vm/portage/sets/ebuild-dev`, or to repair missing mounts or an invalid profile. Valid profile
 symlinks are retained; invalid entries are backed up before applying the fallback
 `profile` from `vm/vm-config.yaml`.
 
@@ -120,12 +120,15 @@ is active. Other wrappers do not forward the agent.
 Gentoo's [standard Git workflow](https://wiki.gentoo.org/wiki/Standard_git_workflow)
 describes pkgcheck for QA scanning and pkgdev for development tasks.
 
-The atoms in `vm/packages.txt` form the Portage set `@ebuild-dev`, selected in
-`@world` so `emerge --depclean` preserves them. Guest configuration enables both
+`configure` installs `vm/portage/sets/ebuild-dev` as a native Portage set under
+`/etc/portage/sets/` and leaves package selections alone. During `setup`,
+`emerge --select` records `@ebuild-dev` in `/var/lib/portage/world_sets`.
+This includes it in `@world` and protects its members from `emerge --depclean`.
+Guest configuration enables both
 stable `amd64` and testing `~amd64` keywords, with Python 3.13, 3.14, and 3.15
 targets enabled and 3.14 as the default interpreter and single target. After
-editing the list, run `gentoo-vm configure`, then use the baseline update command
-above to install additions and update their dependencies. Removing an atom does not automatically
+editing the list, run `gentoo-vm configure`, then update `@world` or just
+`@ebuild-dev` to install additions. Removing an atom does not automatically
 uninstall it. The example update commands and `setup` use `--getbinpkg` to request
 compatible Gentoo binaries, with source builds when necessary. `emerge --sync`
 updates repositories; package updates use their current contents.

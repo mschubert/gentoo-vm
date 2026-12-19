@@ -336,11 +336,6 @@ class Workspace:
             remote = f"cd -- {shlex.quote(str(directory))} && exec {remote}"
         run(args + [remote])
 
-    def prepare_packages(self):
-        self.upload((VM / "packages.txt").read_bytes(), "/root/ebuild-dev-packages")
-        self.upload((VM / "workflow/guest-packages.py").read_bytes(), "/root/ebuild-dev-packages.py")
-        self.ssh("python3 /root/ebuild-dev-packages.py")
-
     def configure_git(self):
         # Copy identity/signing settings only; retain guest safe.directory entries
         # and avoid sharing host credential helpers, includes or private keys.
@@ -407,7 +402,8 @@ class Workspace:
         self.upload((VM / "workflow/guest-configure.sh").read_bytes(), "/root/ebuild-dev-configure.sh")
         profile = self.config["profile"]
         self.ssh("bash /root/ebuild-dev-configure.sh " + shlex.quote(profile))
-        self.prepare_packages()
+        self.ssh("install -Dm644 /dev/stdin /etc/portage/sets/ebuild-dev",
+                 input=(VM / "portage/sets/ebuild-dev").read_bytes())
         self.configure_git()
 
     def setup(self):
