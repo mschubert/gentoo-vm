@@ -59,10 +59,14 @@
   tr:hover { background: var(--hover) }
   a { color: var(--link); text-decoration: none }
   a:hover, a:focus { text-decoration: underline }
-  td:first-child { width: 44% }
+  td:first-child { width: 36% }
   td:first-child a { color: var(--text); font-weight: bold }
   td:first-child span { color: var(--muted); font-weight: normal }
-  td:last-child { white-space: nowrap }
+  td:nth-child(4) { white-space: nowrap }
+  .qa { font: 13px/1.5 system-ui, sans-serif }
+  .qa summary { cursor: pointer; font-weight: 600 }
+  .qa ul { font-size: 12px; margin: 8px 0 0; padding-left: 16px }
+  .qa li + li { margin-top: 6px }
   .label { font: 600 13px/1.5 system-ui, sans-serif; display: inline-block; padding: 3px 10px;
     border-radius: 16px; background: var(--bg); color: var(--ink) }
   small { display: block; font: 12px/1.5 system-ui, sans-serif }
@@ -73,7 +77,7 @@
     header, nav { gap: 8px }
     input { width: 100% }
     button { font-size: 13px; padding: 7px 9px }
-    thead tr { display: grid; grid-template-columns: 1fr 1fr; background: var(--heading) }
+    thead tr { display: grid; grid-template-columns: repeat(3, 1fr); background: var(--heading) }
     thead th:nth-child(2), thead th:nth-child(3) { display: none }
     tbody tr:not([hidden]) { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; padding: 14px;
       border-top: 1px solid var(--divider) }
@@ -81,7 +85,8 @@
     td:first-child { width: auto; grid-column: 1/-1 }
     td[data-title]::before { content: attr(data-title); display: block; color: var(--muted);
       font: 12px/1.6 system-ui, sans-serif }
-    td:last-child { grid-row: 2; grid-column: 1/-1 }
+    td:nth-child(4) { grid-row: 2; grid-column: 1/-1 }
+    td:last-child { grid-column: 1/-1 }
   }
   @media (max-width: 470px) {
     .filters { display: grid; width: 100%; grid-template-columns: 1fr 1fr }
@@ -118,17 +123,18 @@
     <input type="search" placeholder="Search packages…" aria-label="Search packages">
   </nav>
   <section>
-    <table aria-label="Science overlay and upstream versions">
+    <table aria-label="Science overlay versions and pkgcheck results">
       <thead><tr>
         <th scope="col" data-sort="package" aria-sort="ascending"><button type="button">Package<span class="sort-indicator" aria-hidden="true"></span></button></th>
         <th scope="col">Science</th>
         <th scope="col">Upstream</th>
-        <th scope="col" data-sort="status"><button type="button">Status<span class="sort-indicator" aria-hidden="true"></span></button></th>
+        <th scope="col" data-sort="status"><button type="button">Version<span class="sort-indicator" aria-hidden="true"></span></button></th>
+        <th scope="col" data-sort="qa"><button type="button">pkgcheck<span class="sort-indicator" aria-hidden="true"></span></button></th>
       </tr></thead>
       <tbody>
       {% for row in rows %}
         {% set category, name = row.atom.split('/') %}
-        <tr data-status="{{ row.status }}" data-status-rank="{{ statuses.index(row.status) }}">
+        <tr data-status="{{ row.status }}" data-status-rank="{{ statuses.index(row.status) }}" data-qa-count="{{ row.qa|length if row.qa is not none else '' }}">
           <td><a href="https://github.com/gentoo/sci/tree/master/{{ row.atom }}"><span>{{ category }}/</span>{{ name }}</a></td>
           <td data-title="Science">{{ row.packaged or '—' }}</td>
           <td data-title="Upstream">
@@ -137,6 +143,23 @@
           <td><span class="dot label {{ row.status|lower }}">{{ row.status }}</span>
             {% if row.reason %}<small>{{ row.reason }}</small>{% endif %}
           </td>
+          <td class="qa" data-title="pkgcheck">
+            {% if row.qa is none %}
+            <small>Not scanned</small>
+            {% elif not row.qa %}
+            <span class="dot label current">Clean</span>
+            {% else %}
+            <details>
+              <summary>{{ row.qa|length }} finding{{ 's' if row.qa|length != 1 }}</summary>
+              <small>{% for level in qa_levels if row.qa_counts[level] %}{{ row.qa_counts[level] }} {{ level }}{{ 's' if level in ('error', 'warning') and row.qa_counts[level] != 1 }}{% if not loop.last %} · {% endif %}{% endfor %}</small>
+              <ul>
+                {% for finding in row.qa %}
+                <li><strong>{{ finding.level|capitalize }} · {{ finding.name }}</strong>{% if finding.version %} ({{ finding.version }}){% endif %}<br>{{ finding.description }}</li>
+                {% endfor %}
+              </ul>
+            </details>
+            {% endif %}
+          </td>
         </tr>
       {% endfor %}
       </tbody>
@@ -144,7 +167,7 @@
     <p id="empty" hidden>No packages match these filters.</p>
   </section>
   <footer>
-    Updated daily from the Science overlay, PyPI and GitHub releases.
+    Updated daily from the Science overlay, PyPI and GitHub releases, with pkgcheck QA results.
     Review indicates a missing result, an unfamiliar version format or an overlay version ahead of upstream.
   </footer>
 </main>
@@ -160,9 +183,10 @@
       for (const other of sortHeaders) other.removeAttribute('aria-sort');
       header.setAttribute('aria-sort', descending ? 'descending' : 'ascending');
       const sorted = [...rows];
-      if (header.dataset.sort === 'status') {
+      if (header.dataset.sort === 'status' || header.dataset.sort === 'qa') {
         const direction = descending ? -1 : 1;
-        sorted.sort((a, b) => direction * (a.dataset.statusRank - b.dataset.statusRank));
+        const key = header.dataset.sort === 'status' ? 'statusRank' : 'qaCount';
+        sorted.sort((a, b) => direction * (a.dataset[key] - b.dataset[key]));
       } else if (descending) {
         sorted.reverse();
       }

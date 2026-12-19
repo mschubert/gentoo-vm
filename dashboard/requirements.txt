@@ -1,3 +1,4 @@
 jinja2>=3.1,<4
 nvchecker[pypi]==2.22
 portage==3.0.84
+pkgcheck==0.10.50

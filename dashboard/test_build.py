@@ -1,6 +1,7 @@
 """Offline checks for the Science dashboard generator."""
 from pathlib import Path
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -81,6 +82,43 @@ class Dashboard(unittest.TestCase):
         self.assertIn('data-status="Outdated" data-status-rank="0"', html)
         self.assertIn('data-status="Review" data-status-rank="1"', html)
         self.assertIn('data-status="Current" data-status-rank="2"', html)
+
+    def test_pkgcheck_results_include_package_and_version_findings(self):
+        findings = [
+            SimpleNamespace(category="sci-test", package="alpha", version="1.10",
+                            level="warning", name="VersionIssue", desc="version warning"),
+            SimpleNamespace(category="sci-test", package="alpha",
+                            level="error", name="PackageIssue", desc="<bad>"),
+            SimpleNamespace(category="sci-test", package="other",
+                            level="warning", name="UnrelatedIssue", desc="ignored"),
+        ]
+        atoms = ["sci-test/alpha", "sci-test/beta"]
+        self.package("alpha")
+        self.package("beta")
+        self.package("other", email="other@example.org")
+        upstream = {"sci-test/alpha": {"version": "1.10"}}
+        with patch.object(build, "releases", return_value=upstream), \
+             patch.object(build, "scan", return_value=iter(findings)) as scan:
+            build.build(self.overlay, self.output, self.overlay.parent / "gentoo")
+        self.assertEqual(scan.call_args.args[0], ["--repo", "science", "--", *atoms])
+        self.assertEqual(scan.call_args.kwargs["base_args"][0], "--config")
+        html = (self.output / "index.html").read_text()
+        self.assertIn('data-sort="qa"', html)
+        self.assertIn('data-qa-count="2"', html)
+        self.assertIn('data-qa-count="0"', html)
+        self.assertIn("PackageIssue", html)
+        self.assertIn("&lt;bad&gt;", html)
+        self.assertIn("1 error · 1 warning", html)
+        self.assertIn("Clean", html)
+        self.assertNotIn("UnrelatedIssue", html)
+
+    def test_failed_pkgcheck_does_not_publish_clean_results(self):
+        self.package("alpha")
+        with patch.object(build, "releases", return_value={"sci-test/alpha": {"version": "1.10"}}), \
+             patch.object(build, "scan", side_effect=RuntimeError("scan failed")):
+            with self.assertRaisesRegex(RuntimeError, "scan failed"):
+                build.build(self.overlay, self.output, self.overlay.parent / "gentoo")
+        self.assertFalse(self.output.exists())
 
     def test_empty_or_failed_checks_do_not_publish(self):
         with patch.object(build, "releases", return_value={}):

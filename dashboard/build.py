@@ -1,4 +1,4 @@
-"""Generate the Science maintainer report without executing any ebuilds."""
+"""Generate the Science maintainer report with optional pkgcheck QA results."""
 import argparse
 from collections import Counter
 from datetime import datetime, timezone
@@ -12,10 +12,12 @@ import xml.etree.ElementTree as ET
 
 from jinja2 import Environment, FileSystemLoader
 from packaging.version import InvalidVersion, Version
+from pkgcheck import scan
 from portage.versions import pkgsplit, vercmp
 
 MAINTAINER = "mschu.dev@gmail.com"
 STATUSES = ("Outdated", "Review", "Current")
+QA_LEVELS = ("error", "warning", "style", "info")
 
 
 def packaged_version(directory):
@@ -76,13 +78,37 @@ def classify(packaged, upstream):
     return ("Outdated" if local < remote else "Current"), ""
 
 
-def build(overlay, output):
+def pkgcheck_results(overlay, gentoo, rows):
+    """Scan selected packages using pkgcheck's Python API."""
+    findings = {row["atom"]: [] for row in rows}
+    with tempfile.TemporaryDirectory() as tmp:
+        config = Path(tmp)
+        (config / "repos.conf").write_text(
+            "[DEFAULT]\nmain-repo = gentoo\n"
+            f"[gentoo]\nlocation = {gentoo.resolve()}\n"
+            f"[science]\nlocation = {overlay.resolve()}\n"
+        )
+        (config / "make.profile").symlink_to(gentoo.resolve() / "profiles/default/linux/amd64/23.0")
+        for result in scan(["--repo", "science", "--", *findings], base_args=["--config", str(config)]):
+            atom = f"{getattr(result, 'category', '')}/{getattr(result, 'package', '')}"
+            if atom in findings:
+                findings[atom].append(dict(
+                    version=getattr(result, "version", ""), level=result.level,
+                    name=result.name, description=result.desc,
+                ))
+    for results in findings.values():
+        results.sort(key=lambda result: (QA_LEVELS.index(result["level"]), result["name"], result["version"]))
+    return findings
+
+
+def build(overlay, output, gentoo=None):
     rows = list(packages(overlay))
     if not rows:
         raise SystemExit("No maintained packages found. Keeping the last published report.")
     results = releases(rows)
     if not results:
         raise SystemExit("No upstream results. Keeping the last published report.")
+    qa = pkgcheck_results(overlay, gentoo, rows) if gentoo is not None else {}
     for row in rows:
         result = results.get(row["atom"], {})
         row["upstream"] = result.get("version")
@@ -91,6 +117,8 @@ def build(overlay, output):
         row["status"], row["reason"] = classify(row["packaged"], row["upstream"])
         if not row["source"]:
             row["reason"] = "No supported upstream ID"
+        row["qa"] = qa.get(row["atom"])
+        row["qa_counts"] = Counter(finding["level"] for finding in row["qa"] or [])
 
     rows.sort(key=lambda row: (row["atom"].split("/")[1].casefold(), row["atom"]))
     counts = Counter(row["status"] for row in rows)
@@ -98,6 +126,7 @@ def build(overlay, output):
     env = Environment(loader=FileSystemLoader(Path(__file__).parent), autoescape=True)
     html = env.get_template("index.html").render(
         rows=rows, counts=counts, statuses=STATUSES, maintainer=MAINTAINER,
+        qa_levels=QA_LEVELS,
         checked=datetime.now(timezone.utc).strftime("%d %b %Y · %H:%M UTC"),
     )
     output.mkdir(parents=True, exist_ok=True)
@@ -108,5 +137,6 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("overlay", type=Path)
     parser.add_argument("output", type=Path)
+    parser.add_argument("--gentoo", type=Path, help="Gentoo master repository for pkgcheck")
     args = parser.parse_args()
-    build(args.overlay, args.output)
+    build(args.overlay, args.output, args.gentoo)
