@@ -89,12 +89,18 @@ class Dashboard(unittest.TestCase):
                             level="warning", name="VersionIssue", desc="version warning"),
             SimpleNamespace(category="sci-test", package="alpha",
                             level="error", name="PackageIssue", desc="<bad>"),
+            SimpleNamespace(category="sci-test", package="delta",
+                            level="warning", name="WarningIssue", desc="check this"),
+            SimpleNamespace(category="sci-test", package="gamma",
+                            level="style", name="StyleIssue", desc="style note"),
+            SimpleNamespace(category="sci-test", package="epsilon",
+                            level="info", name="InfoIssue", desc="info note"),
             SimpleNamespace(category="sci-test", package="other",
                             level="warning", name="UnrelatedIssue", desc="ignored"),
         ]
-        atoms = ["sci-test/alpha", "sci-test/beta"]
-        self.package("alpha")
-        self.package("beta")
+        atoms = ["sci-test/alpha", "sci-test/beta", "sci-test/delta", "sci-test/epsilon", "sci-test/gamma"]
+        for atom in atoms:
+            self.package(atom.split("/")[1])
         self.package("other", email="other@example.org")
         upstream = {"sci-test/alpha": {"version": "1.10"}}
         with patch.object(build, "releases", return_value=upstream), \
@@ -104,12 +110,16 @@ class Dashboard(unittest.TestCase):
         self.assertEqual(scan.call_args.kwargs["base_args"][0], "--config")
         html = (self.output / "index.html").read_text()
         self.assertIn('data-sort="qa"', html)
-        self.assertIn('data-qa-count="2"', html)
-        self.assertIn('data-qa-count="0"', html)
-        self.assertIn("PackageIssue", html)
-        self.assertIn("&lt;bad&gt;", html)
-        self.assertIn("1 error · 1 warning", html)
-        self.assertIn("Clean", html)
+        expected = [("Clean", "current"), ("Note", "current"), ("Warning", "review"), ("Error", "outdated")]
+        for rank, (label, color) in enumerate(expected):
+            self.assertIn(f'data-qa-rank="{rank}"', html)
+            self.assertRegex(html, f'class="dot label {color}" title="[^"]*">{label}</span>')
+        self.assertEqual(html.count(">Note</span>"), 2)
+        self.assertIn("Error · PackageIssue\n&lt;bad&gt;", html)
+        self.assertIn("Warning · VersionIssue (1.10)\nversion warning", html)
+        self.assertIn("Style · StyleIssue\nstyle note", html)
+        self.assertIn("Info · InfoIssue\ninfo note", html)
+        self.assertNotIn("<details>", html)
         self.assertNotIn("UnrelatedIssue", html)
 
     def test_failed_pkgcheck_does_not_publish_clean_results(self):

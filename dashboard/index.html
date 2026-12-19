@@ -63,10 +63,7 @@
   td:first-child a { color: var(--text); font-weight: bold }
   td:first-child span { color: var(--muted); font-weight: normal }
   td:nth-child(4) { white-space: nowrap }
-  .qa { font: 13px/1.5 system-ui, sans-serif }
-  .qa summary { cursor: pointer; font-weight: 600 }
-  .qa ul { font-size: 12px; margin: 8px 0 0; padding-left: 16px }
-  .qa li + li { margin-top: 6px }
+  .qa .label { cursor: help }
   .label { font: 600 13px/1.5 system-ui, sans-serif; display: inline-block; padding: 3px 10px;
     border-radius: 16px; background: var(--bg); color: var(--ink) }
   small { display: block; font: 12px/1.5 system-ui, sans-serif }
@@ -134,7 +131,7 @@
       <tbody>
       {% for row in rows %}
         {% set category, name = row.atom.split('/') %}
-        <tr data-status="{{ row.status }}" data-status-rank="{{ statuses.index(row.status) }}" data-qa-count="{{ row.qa|length if row.qa is not none else '' }}">
+        <tr data-status="{{ row.status }}" data-status-rank="{{ statuses.index(row.status) }}" data-qa-rank="{{ row.qa_rank if row.qa_rank is not none else '' }}">
           <td><a href="https://github.com/gentoo/sci/tree/master/{{ row.atom }}"><span>{{ category }}/</span>{{ name }}</a></td>
           <td data-title="Science">{{ row.packaged or '—' }}</td>
           <td data-title="Upstream">
@@ -144,20 +141,11 @@
             {% if row.reason %}<small>{{ row.reason }}</small>{% endif %}
           </td>
           <td class="qa" data-title="pkgcheck">
-            {% if row.qa is none %}
+            {% if row.qa_rank is none %}
             <small>Not scanned</small>
-            {% elif not row.qa %}
-            <span class="dot label current">Clean</span>
             {% else %}
-            <details>
-              <summary>{{ row.qa|length }} finding{{ 's' if row.qa|length != 1 }}</summary>
-              <small>{% for level in qa_levels if row.qa_counts[level] %}{{ row.qa_counts[level] }} {{ level }}{{ 's' if level in ('error', 'warning') and row.qa_counts[level] != 1 }}{% if not loop.last %} · {% endif %}{% endfor %}</small>
-              <ul>
-                {% for finding in row.qa %}
-                <li><strong>{{ finding.level|capitalize }} · {{ finding.name }}</strong>{% if finding.version %} ({{ finding.version }}){% endif %}<br>{{ finding.description }}</li>
-                {% endfor %}
-              </ul>
-            </details>
+            {% set label, color = qa_badges[row.qa_rank] %}
+            <span class="dot label {{ color }}" title="{{ row.qa_title }}">{{ label }}</span>
             {% endif %}
           </td>
         </tr>
@@ -185,7 +173,7 @@
       const sorted = [...rows];
       if (header.dataset.sort === 'status' || header.dataset.sort === 'qa') {
         const direction = descending ? -1 : 1;
-        const key = header.dataset.sort === 'status' ? 'statusRank' : 'qaCount';
+        const key = header.dataset.sort === 'status' ? 'statusRank' : 'qaRank';
         sorted.sort((a, b) => direction * (a.dataset[key] - b.dataset[key]));
       } else if (descending) {
         sorted.reverse();

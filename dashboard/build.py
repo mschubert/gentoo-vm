@@ -17,7 +17,8 @@ from portage.versions import pkgsplit, vercmp
 
 MAINTAINER = "mschu.dev@gmail.com"
 STATUSES = ("Outdated", "Review", "Current")
-QA_LEVELS = ("error", "warning", "style", "info")
+QA_RANKS = {"error": 3, "warning": 2, "style": 1, "info": 1}
+QA_BADGES = (("Clean", "current"), ("Note", "current"), ("Warning", "review"), ("Error", "outdated"))
 
 
 def packaged_version(directory):
@@ -97,7 +98,7 @@ def pkgcheck_results(overlay, gentoo, rows):
                     name=result.name, description=result.desc,
                 ))
     for results in findings.values():
-        results.sort(key=lambda result: (QA_LEVELS.index(result["level"]), result["name"], result["version"]))
+        results.sort(key=lambda result: (-QA_RANKS[result["level"]], result["name"], result["version"]))
     return findings
 
 
@@ -117,8 +118,16 @@ def build(overlay, output, gentoo=None):
         row["status"], row["reason"] = classify(row["packaged"], row["upstream"])
         if not row["source"]:
             row["reason"] = "No supported upstream ID"
-        row["qa"] = qa.get(row["atom"])
-        row["qa_counts"] = Counter(finding["level"] for finding in row["qa"] or [])
+        findings = qa.get(row["atom"])
+        if findings is None:
+            row["qa_rank"] = None
+        else:
+            row["qa_rank"] = max((QA_RANKS[finding["level"]] for finding in findings), default=0)
+            messages = []
+            for finding in findings:
+                version = f" ({finding['version']})" if finding["version"] else ""
+                messages.append(f"{finding['level'].capitalize()} · {finding['name']}{version}\n{finding['description']}")
+            row["qa_title"] = "\n\n".join(messages) or "No pkgcheck findings"
 
     rows.sort(key=lambda row: (row["atom"].split("/")[1].casefold(), row["atom"]))
     counts = Counter(row["status"] for row in rows)
@@ -126,7 +135,7 @@ def build(overlay, output, gentoo=None):
     env = Environment(loader=FileSystemLoader(Path(__file__).parent), autoescape=True)
     html = env.get_template("index.html").render(
         rows=rows, counts=counts, statuses=STATUSES, maintainer=MAINTAINER,
-        qa_levels=QA_LEVELS,
+        qa_badges=QA_BADGES,
         checked=datetime.now(timezone.utc).strftime("%d %b %Y · %H:%M UTC"),
     )
     output.mkdir(parents=True, exist_ok=True)
