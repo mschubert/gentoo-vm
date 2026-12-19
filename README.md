@@ -88,6 +88,12 @@ The `emerge`, `ebuild`, `eselect`, `pkgdev`, and `pkgcheck` wrappers execute com
 SSH in the running VM, preserve arguments and exit status, and support
 interactive terminal prompts. They report an error if the VM is stopped.
 `emerge` and `ebuild` also forward locally set `FEATURES`, `USE`, and `MAKEOPTS`.
+Wrappers and `status` run concurrently. Management commands serialize with each
+other but do not wait for guest commands. Finish builds before stopping or
+reconfiguring the VM. Use separate package versions or packages for concurrent
+ebuild tests to avoid sharing a work directory. Prefer a single `emerge --jobs`
+invocation for related installs so they share a dependency graph.
+
 Guest commands and `configure` connect directly over SSH and work even when a
 sandbox cannot see the host's QEMU process. VM management requires visibility of
 the recorded QEMU PID; if it cannot be verified, run management commands from the

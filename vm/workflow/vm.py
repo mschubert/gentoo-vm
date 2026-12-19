@@ -150,7 +150,9 @@ class Workspace:
 
     def ssh_config(self):
         (VM / "ssh").mkdir(parents=True, exist_ok=True, mode=0o700)
-        (VM / "ssh/config").write_text(
+        config = VM / "ssh/config"
+        temporary = config.with_suffix(".tmp")
+        temporary.write_text(
             "Host gentoo-dev\n"
             "    HostName 127.0.0.1\n"
             f"    Port {int(self.config['ssh_port'])}\n"
@@ -165,6 +167,7 @@ class Workspace:
             "    ServerAliveInterval 5\n"
             "    ServerAliveCountMax 3\n"
         )
+        temporary.replace(config)
 
     def seed(self):
         directory = VM / "seed"
@@ -304,7 +307,6 @@ class Workspace:
         return None
 
     def guest_command(self, command, arguments, cwd=None):
-        self.ssh_config()
         args = self.ssh_args()
         if command == "pkgdev":
             args.insert(1, "-A")
@@ -388,7 +390,6 @@ class Workspace:
         return result
 
     def configure(self):
-        self.ssh_config()
         self.ssh("cloud-init status --wait")
         repos_conf = self.repository_configuration()
         self.upload(repos_conf.encode(), "/root/ebuild-dev-repos.conf")
@@ -477,15 +478,18 @@ def main():
         parser.error(f"{args.action} does not accept additional arguments")
     invocation_directory = Path.cwd()
     os.chdir(ROOT)
+    if args.action in GUEST_COMMANDS:
+        directory = invocation_directory if args.action in ("ebuild", "pkgdev", "pkgcheck") else None
+        return Workspace().guest_command(args.action, args.arguments, cwd=directory)
+    if args.action == "status":
+        return Workspace().status()
+
     STATE.mkdir(parents=True, exist_ok=True)
-    # Serialize lifecycle changes and guest commands within this workspace.
+    # Only management commands modify the VM's host-side resources.
     with (STATE / "workflow.lock").open("w") as handle:
         fcntl.flock(handle, fcntl.LOCK_EX)
         workspace = Workspace()
-        if args.action in GUEST_COMMANDS:
-            directory = invocation_directory if args.action in ("ebuild", "pkgdev", "pkgcheck") else None
-            workspace.guest_command(args.action, args.arguments, cwd=directory)
-        elif args.action == "stop":
+        if args.action == "stop":
             workspace.stop(force=args.arguments == ["--force"])
         else:
             getattr(workspace, args.action)()

@@ -21,6 +21,35 @@ class GuestCommand(unittest.TestCase):
         environment.start()
         self.addCleanup(environment.stop)
 
+    def test_guest_commands_and_status_bypass_management_lock(self):
+        self.workspace.repos = {}
+        with patch.object(vm, "Workspace", return_value=self.workspace), \
+             patch.object(vm.os, "chdir"), patch.object(vm.fcntl, "flock") as lock, \
+             patch.object(self.workspace, "ssh_config") as write_config, \
+             patch.object(self.workspace, "status") as status, patch.object(vm, "run") as run:
+            for command in vm.GUEST_COMMANDS:
+                with patch.object(vm.sys, "argv", ["gentoo-vm", command, "--help"]):
+                    vm.main()
+            with patch.object(vm.sys, "argv", ["gentoo-vm", "status"]):
+                vm.main()
+            self.assertEqual(run.call_count, len(vm.GUEST_COMMANDS))
+            status.assert_called_once()
+            write_config.assert_not_called()
+            lock.assert_not_called()
+
+    def test_management_holds_exclusive_lock_during_action(self):
+        def check_lock():
+            with (vm.STATE / "workflow.lock").open() as other:
+                with self.assertRaises(BlockingIOError):
+                    vm.fcntl.flock(other, vm.fcntl.LOCK_EX | vm.fcntl.LOCK_NB)
+
+        with tempfile.TemporaryDirectory() as state, patch.object(vm, "STATE", Path(state)), \
+             patch.object(vm.os, "chdir"), patch.object(vm, "Workspace", return_value=self.workspace), \
+             patch.object(vm.sys, "argv", ["gentoo-vm", "start"]), \
+             patch.object(self.workspace, "start", side_effect=check_lock) as start:
+            vm.main()
+            start.assert_called_once()
+
     def test_ssh_failure_is_propagated_without_inspecting_or_starting_vm(self):
         failure = subprocess.CalledProcessError(255, ["ssh"])
         with patch.object(self.workspace, "pid", side_effect=AssertionError("must not inspect host processes")), \
