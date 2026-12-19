@@ -399,11 +399,12 @@ class Workspace:
         self.upload(repos_conf.encode(), "/root/ebuild-dev-repos.conf")
         mounts = "".join(f"{name}\t{guest_repository(repo)}\n" for name, repo in self.repos.items())
         self.upload(mounts.encode(), "/root/ebuild-dev-repositories")
+        self.upload((VM / "portage/sets/ebuild-dev").read_bytes(), "/root/ebuild-dev")
+        for path in ("portage/make.conf", "portage/profile/use.mask", "python-exec/python-exec.conf"):
+            self.upload((VM / path).read_bytes(), f"/root/ebuild-dev-{Path(path).name}")
         self.upload((VM / "workflow/guest-configure.sh").read_bytes(), "/root/ebuild-dev-configure.sh")
         profile = self.config["profile"]
         self.ssh("bash /root/ebuild-dev-configure.sh " + shlex.quote(profile))
-        self.ssh("install -Dm644 /dev/stdin /etc/portage/sets/ebuild-dev",
-                 input=(VM / "portage/sets/ebuild-dev").read_bytes())
         self.configure_git()
 
     def setup(self):

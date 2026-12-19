@@ -32,8 +32,8 @@ The private key is `vm/ssh/id_ed25519`; preserve it alongside the disk.
 mounts. The guest uses the fstab entries written during setup. If a mount is
 missing, the VM stays running for repair. `gentoo-vm configure` waits for
 cloud-init, configures mounts and Portage, and refreshes the baseline package set
-without installing packages. Use it after changing repository configuration or
-`vm/portage/sets/ebuild-dev`, or to repair missing mounts or an invalid profile. Valid profile
+without installing packages. Use it after changing repository configuration,
+`vm/portage/` or `vm/python-exec/`, or to repair missing mounts or an invalid profile. Valid profile
 symlinks are retained; invalid entries are backed up before applying the fallback
 `profile` from `vm/vm-config.yaml`.
 
@@ -124,12 +124,21 @@ describes pkgcheck for QA scanning and pkgdev for development tasks.
 `/etc/portage/sets/` and leaves package selections alone. During `setup`,
 `emerge --select` records `@ebuild-dev` in `/var/lib/portage/world_sets`.
 This includes it in `@world` and protects its members from `emerge --depclean`.
-Guest configuration enables both
-stable `amd64` and testing `~amd64` keywords, with Python 3.13, 3.14, and 3.15
-targets enabled and 3.14 as the default interpreter and single target. After
-editing the list, run `gentoo-vm configure`, then update `@world` or just
+After editing the set, run `gentoo-vm configure`, then update `@world` or just
 `@ebuild-dev` to install additions. Removing an atom does not automatically
-uninstall it. The example update commands and `setup` use `--getbinpkg` to request
+uninstall it.
+
+The guest's `make.conf` sources a managed copy of [vm/portage/make.conf](vm/portage/make.conf).
+If `make.conf` is a directory, the settings go into `90-ebuild-dev` there.
+Existing local profile masks are retained in `profile/use.mask/00-local` when
+converting a file to a directory. Edit [vm/portage/profile/use.mask](vm/portage/profile/use.mask)
+and [vm/python-exec/python-exec.conf](vm/python-exec/python-exec.conf) to change
+the managed masks and interpreter order. Run `gentoo-vm configure` to apply edits.
+Older VMs retain previous inline settings as local defaults.
+
+Guest configuration enables stable `amd64` and testing `~amd64` keywords, with
+Python 3.13, 3.14, and 3.15 targets enabled and 3.14 as the default interpreter
+and single target. The example update commands and `setup` use `--getbinpkg` to request
 compatible Gentoo binaries, with source builds when necessary. `emerge --sync`
 updates repositories; package updates use their current contents.
 Local development binpackages can be unsigned; the configured Gentoo binary

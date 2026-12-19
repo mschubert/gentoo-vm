@@ -3,5 +3,6 @@
 !/vm/tests/
 !/vm/vm-config.yaml
 !/vm/portage/
+!/vm/python-exec/
 !/vm/image.lock.json
 **/__pycache__/

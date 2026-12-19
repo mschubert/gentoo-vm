@@ -54,8 +54,33 @@ ensure_tracking_branch() {
     git -C "$target" symbolic-ref HEAD "refs/heads/$branch"
 }
 
+install_settings() {
+    local src=$1 etc=$2 original
+    local conf="$etc/portage/make.conf" mask="$etc/portage/profile/use.mask"
+    local fragment="$etc/portage/ebuild-dev.conf"
+    if [[ -d $conf ]]; then
+        install -m644 "$src/ebuild-dev-make.conf" "$conf/90-ebuild-dev"
+    else
+        install -Dm644 "$src/ebuild-dev-make.conf" "$fragment"
+        if ! grep -Fxq "source $fragment" "$conf" 2>/dev/null; then
+            printf '\nsource %s\n' "$fragment" >> "$conf"
+        fi
+    fi
+
+    # Portage accepts a directory here. Preserve any existing local masks.
+    if [[ -f $mask ]]; then
+        original="$mask.before-ebuild-dev.$(date +%s%N)"
+        mv -- "$mask" "$original"
+        mkdir "$mask"
+        mv -- "$original" "$mask/00-local"
+    fi
+    install -Dm644 "$src/ebuild-dev-use.mask" "$mask/90-ebuild-dev"
+    install -Dm644 "$src/ebuild-dev-python-exec.conf" "$etc/python-exec/python-exec.conf"
+    install -Dm644 "$src/ebuild-dev" "$etc/portage/sets/ebuild-dev"
+}
+
 main() {
-    local name target variable
+    local name target
     modprobe 9pnet_virtio
     mkdir -p /etc/portage /var/db/repos
     mount_share git_metadata /var/db/repos/.git/modules
@@ -80,30 +105,7 @@ main() {
     fi
     install -m 644 /root/ebuild-dev-repos.conf /etc/portage/repos.conf/ebuild-dev.conf
     ensure_profile /etc/portage/make.profile "/var/db/repos/gentoo/profiles/$1"
-    if [[ " $(portageq envvar ACCEPT_KEYWORDS) " != *" ~amd64 "* ]]; then
-        printf '\nACCEPT_KEYWORDS="amd64 ~amd64"\n' >> /etc/portage/make.conf
-    fi
-    # Local development binpackages are unsigned; binrepos.conf verifies downloads.
-    if [[ " $(portageq envvar FEATURES) " == *" binpkg-request-signature "* ]]; then
-        printf '\nFEATURES="${FEATURES} -binpkg-request-signature"\n' >> /etc/portage/make.conf
-    fi
-    sed -i '/^PYTHON_TARGETS=/d; /^PYTHON_SINGLE_TARGET=/d' /etc/portage/make.conf
-    printf 'PYTHON_TARGETS="python3_13 python3_14 python3_15"\nPYTHON_SINGLE_TARGET="python3_14"\n' >> /etc/portage/make.conf
-    # Keep the default interpreter compatible with the image's Portage module.
-    printf 'python3.14\npython3.15\npython3.13\n' > /etc/python-exec/python-exec.conf
-    # The repository still masks Python 3.15 targets globally.
-    mkdir -p /etc/portage/profile
-    if ! grep -Fxq -- '-python_targets_python3_15' /etc/portage/profile/use.mask 2>/dev/null; then
-        printf '\n-python_targets_python3_15\n' >> /etc/portage/profile/use.mask
-    fi
-    # Limit numerical libraries independently of compiler parallelism.
-    for variable in OMP_NUM_THREADS OPENBLAS_NUM_THREADS NUMEXPR_NUM_THREADS NUMBA_NUM_THREADS; do
-        sed -i "/^${variable}=/d" /etc/portage/make.conf
-        printf '%s=1\n' "$variable" >> /etc/portage/make.conf
-    done
-    # Remove the previous workaround and restore the kernel's default policy.
-    rm -f /etc/sysctl.d/90-ebuild-dev.conf
-    sysctl -q -w vm.overcommit_memory=0
+    install_settings /root /etc
     test -n "$(portageq envvar ARCH)"
     printf 'Portage profile: %s\n' "$(readlink -f /etc/portage/make.profile)"
 }

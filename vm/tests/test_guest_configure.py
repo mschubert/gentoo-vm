@@ -1,10 +1,65 @@
-"""Exercise profile repair on real temporary files without root or a guest."""
+"""Exercise guest configuration on temporary files without root or a VM."""
+import importlib.util
 from pathlib import Path
 import subprocess
 import tempfile
 import unittest
+from unittest.mock import patch
 
 SCRIPT = Path(__file__).resolve().parents[1] / "workflow/guest-configure.sh"
+SPEC = importlib.util.spec_from_file_location("vm_configure", SCRIPT.with_name("vm.py"))
+vm = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(vm)
+
+
+class Settings(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.src = Path(temp.name) / "root"
+        self.src.mkdir()
+        self.etc = Path(temp.name) / "etc"
+        self.portage = self.etc / "portage"
+        (self.portage / "profile").mkdir(parents=True)
+        self.conf = self.portage / "make.conf"
+
+        def upload(data, target):
+            (self.src / Path(target).name).write_bytes(data)
+
+        workspace = vm.Workspace()
+        with patch.object(workspace, "upload", side_effect=upload), \
+             patch.object(workspace, "ssh"), patch.object(workspace, "configure_git"):
+            workspace.configure()
+
+    def install(self):
+        subprocess.run(["bash", "-c", 'source "$1"; install_settings "$2" "$3"',
+                        "settings-test", SCRIPT, self.src, self.etc], check=True)
+        return {p.relative_to(self.etc): p.read_bytes() for p in self.etc.rglob("*") if p.is_file()}
+
+    def test_file_settings_preserve_local_content_and_refresh(self):
+        self.conf.write_text('USE="local"\n')
+        mask = self.portage / "profile/use.mask"
+        mask.write_text("custom_mask\n")
+        installed = self.install()
+        self.assertEqual(installed, self.install())
+        fragment = self.portage / "ebuild-dev.conf"
+        self.assertEqual(self.conf.read_text(), f'USE="local"\n\nsource {fragment}\n')
+        self.assertEqual(fragment.read_bytes(), (vm.VM / "portage/make.conf").read_bytes())
+        self.assertEqual((mask / "00-local").read_text(), "custom_mask\n")
+        for path, source in [("portage/profile/use.mask/90-ebuild-dev", "portage/profile/use.mask"),
+                             ("python-exec/python-exec.conf", "python-exec/python-exec.conf"),
+                             ("portage/sets/ebuild-dev", "portage/sets/ebuild-dev")]:
+            self.assertEqual(installed[Path(path)], (vm.VM / source).read_bytes())
+        (self.src / "ebuild-dev-make.conf").write_text("OMP_NUM_THREADS=2\n")
+        self.install()
+        self.assertEqual(fragment.read_text(), "OMP_NUM_THREADS=2\n")
+
+    def test_directory_settings_preserve_local_fragments(self):
+        self.conf.mkdir()
+        (self.conf / "00-local").write_text('USE="local"\n')
+        self.assertEqual(self.install(), self.install())
+        self.assertEqual((self.conf / "00-local").read_text(), 'USE="local"\n')
+        self.assertEqual((self.conf / "90-ebuild-dev").read_bytes(), (vm.VM / "portage/make.conf").read_bytes())
 
 
 class ProfileRepair(unittest.TestCase):
