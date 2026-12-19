@@ -3,43 +3,60 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
 <title>Package status · Gentoo Science</title>
 <style>
-  * { box-sizing: border-box }
-  body { margin: 0; background: #f5f6fa; color: #242239; font: 15px/1.5 system-ui, sans-serif }
-  main { width: min(1060px, 94%); margin: 36px auto }
-  header, nav, .brand, .filters, .bar { display: flex; align-items: center; gap: 12px }
-  header, nav { justify-content: space-between; flex-wrap: wrap }
-  .brand { color: #534597; font-weight: 700; font-size: 17px }
-  h1 { font-size: clamp(30px, 5vw, 44px); letter-spacing: -.045em; margin: 26px 0 0 }
-  p, footer, small, header { color: #64617a; font-size: 14px }
-  p { margin: 2px 0 24px }
+  :root {
+    --page: #f5f6fa; --surface: #fff; --heading: #f0eff7; --hover: #faf9ff;
+    --text: #242239; --muted: #64617a; --link: #5443a0; --selected: #363054;
+    --border: #dcdbe7; --divider: #ebeaf2;
+  }
   .outdated { --ink: #ab391f; --bg: #ffede6; --dot: #e76641 }
   .current { --ink: #096553; --bg: #def6ed; --dot: #1c9a7e }
   .review { --ink: #835800; --bg: #fff3cc; --dot: #dda72a }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --page: #14131e; --surface: #1e1d2c; --heading: #2a293c; --hover: #28263b;
+      --text: #f0eef9; --muted: #b6b2cd; --link: #bdb1ff; --selected: #594798;
+      --border: #494661; --divider: #36344a;
+    }
+    .outdated { --ink: #ffb59f; --bg: #482b2c; --dot: #ff8863 }
+    .current { --ink: #88e5ca; --bg: #143b36; --dot: #42cfab }
+    .review { --ink: #ffdb85; --bg: #44351f; --dot: #f5bd48 }
+  }
+  * { box-sizing: border-box }
+  body { margin: 0; background: var(--page); color: var(--text); font: 15px/1.5 system-ui, sans-serif }
+  main { width: min(1060px, 94%); margin: 36px auto }
+  header, nav, .brand, .filters, .bar { display: flex; align-items: center; gap: 12px }
+  header, nav { justify-content: space-between; flex-wrap: wrap }
+  .brand { font-weight: 700; font-size: 17px }
+  h1 { font-size: clamp(30px, 5vw, 44px); letter-spacing: -.045em; margin: 26px 0 0 }
+  p, footer, small, header { color: var(--muted); font-size: 14px }
+  p { margin: 2px 0 24px }
   .bar { gap: 3px; border-radius: 6px; overflow: hidden; margin-bottom: 20px }
   .bar span { height: 10px; background: var(--dot) }
   nav { margin-bottom: 16px }
-  button, input { background: white; color: inherit; border: 1px solid #dcdbe7; border-radius: 8px;
+  button, input { background: var(--surface); color: inherit; border: 1px solid var(--border); border-radius: 8px;
     font: inherit; padding: 8px 13px }
+  input::placeholder { color: var(--muted); opacity: 1 }
   button { cursor: pointer; font-size: 14px }
-  button:hover, input:focus { border-color: #6754b2 }
-  button[aria-pressed=true] { background: #363054; color: white; border-color: #363054 }
+  button:hover, input:focus { border-color: var(--link) }
+  button[aria-pressed=true] { background: var(--selected); color: white; border-color: var(--selected) }
   button b { margin-left: 6px; font-variant-numeric: tabular-nums }
   .filters { flex-wrap: wrap; gap: 6px }
   .dot::before { content: ''; display: inline-block; border-radius: 50%; width: 8px; height: 8px;
     background: var(--dot); margin-right: 7px }
-  section { border: 1px solid #e1dfec; border-radius: 14px; background: white; overflow: hidden }
+  section { border: 1px solid var(--border); border-radius: 14px; background: var(--surface); overflow: hidden }
   table { width: 100%; text-align: left; border-collapse: collapse }
   th, td { padding: 14px 18px; overflow-wrap: anywhere }
-  th { font-size: 13px; font-weight: 600; color: #605d75; background: #f0eff7 }
-  td { border-top: 1px solid #ebeaf2; font: 14px/1.45 ui-monospace, monospace }
-  tr:hover { background: #faf9ff }
-  a { color: #5443a0; text-decoration: none }
+  th { font-size: 13px; font-weight: 600; color: var(--muted); background: var(--heading) }
+  td { border-top: 1px solid var(--divider); font: 14px/1.45 ui-monospace, monospace }
+  tr:hover { background: var(--hover) }
+  a { color: var(--link); text-decoration: none }
   a:hover, a:focus { text-decoration: underline }
   td:first-child { width: 44% }
-  td:first-child a { color: #252239; font-weight: bold }
-  td:first-child span { color: #716e84; font-weight: normal }
+  td:first-child a { color: var(--text); font-weight: bold }
+  td:first-child span { color: var(--muted); font-weight: normal }
   td:last-child { white-space: nowrap }
   .label { font: 600 13px/1.5 system-ui, sans-serif; display: inline-block; padding: 3px 10px;
     border-radius: 16px; background: var(--bg); color: var(--ink) }
@@ -53,10 +70,10 @@
     button { font-size: 13px; padding: 7px 9px }
     thead { display: none }
     tr:not([hidden]) { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; padding: 14px;
-      border-top: 1px solid #ebeaf2 }
+      border-top: 1px solid var(--divider) }
     td { padding: 0; border: 0 }
     td:first-child { width: auto; grid-column: 1/-1 }
-    td[data-title]::before { content: attr(data-title); display: block; color: #64617a;
+    td[data-title]::before { content: attr(data-title); display: block; color: var(--muted);
       font: 12px/1.6 system-ui, sans-serif }
     td:last-child { grid-row: 2; grid-column: 1/-1 }
   }
