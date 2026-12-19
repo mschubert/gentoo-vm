@@ -17,11 +17,17 @@ git submodule update --init --recursive
 gentoo-vm setup
 ```
 
-`setup` creates a sparse disk from the pinned Gentoo cloud image, configures the
-guest and installs [@ebuild-dev](vm/portage/sets/ebuild-dev). It leaves the VM
-running with key-based SSH on `127.0.0.1:2222` by default. Connect directly
-with `ssh -F vm/ssh/config gentoo-dev`. Repeating `setup` reuses the disk, SSH
-key, seed and firmware variables and updates the baseline.
+Creating a disk requires network access, even with a cached image. `setup`
+looks up Gentoo's latest amd64 cloud-init image and reuses a matching file in
+`vm/cache/`. If a download stops partway through, rerun `setup` to resume it.
+Before creating the standalone sparse disk, `setup` checks the image size and
+SHA256 against Gentoo's HTTPS metadata. It skips OpenPGP verification of the
+checksum manifest.
+
+`setup` configures the guest, installs [@ebuild-dev](vm/portage/sets/ebuild-dev)
+and leaves the VM running. Connect with `ssh -F vm/ssh/config gentoo-dev`
+(`127.0.0.1:2222` by default). Repeating `setup` on an existing disk skips image
+discovery and reuses the SSH key, seed and firmware variables.
 
 ## Daily use
 
@@ -94,7 +100,7 @@ that session. The private signing key stays on the host.
 | [Build settings](vm/portage/make.conf), [profile masks](vm/portage/profile/use.mask), [Python interpreter order](vm/python-exec/python-exec.conf) or host Git identity and signing settings | Run `gentoo-vm configure`. |
 | CPU, memory, SSH port or firmware code | Stop and start the VM. |
 | Repository exports | Stop and start the VM, then run `gentoo-vm configure`. |
-| Disk size, firmware variables template or [base image](vm/image.lock.json) | These apply only to new disks. |
+| Disk size or firmware variables template | These apply only to new disks. |
 
 `configure` refreshes settings without installing packages. It also repairs
 missing mounts and backs up invalid profiles before applying the fallback
@@ -114,8 +120,6 @@ profile. Valid profile links are preserved.
 - **Replacement.** Stop the VM and move `vm/gentoo.qcow2`, `vm/OVMF_VARS.fd`,
   `vm/seed.img`, `vm/ssh/` and `vm/state/` together into a secure backup before
   running `gentoo-vm setup`. Keep the backup until the new VM passes your tests.
-- **Image refresh.** `gentoo-vm refresh` updates the image lock. The download
-  checks the pinned size and SHA256 from Gentoo's HTTPS metadata. The workflow
-  skips OpenPGP verification of the checksum manifest.
 
-Run the host tests with `python -m unittest discover -s vm/tests -v`.
+Run `python -m unittest discover -s vm/tests -v` on the host. The tests use
+temporary disks and a local image mirror, so they run offline without KVM.

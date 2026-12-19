@@ -25,6 +25,7 @@ ROOT = Path(__file__).resolve().parents[2]
 VM = ROOT / "vm"
 STATE = VM / "state"
 KEY = VM / "ssh/id_ed25519"
+AUTOBUILDS = "https://distfiles.gentoo.org/releases/amd64/autobuilds/"
 GUEST_COMMANDS = ("emerge", "ebuild", "eselect", "pkgdev", "pkgcheck", "exec")
 
 
@@ -32,25 +33,51 @@ def run(args, **kwargs):
     return subprocess.run([str(a) for a in args], check=True, **kwargs)
 
 
-def read_json(path):
-    return json.loads(path.read_text())
-
-
-def write_json(path, value):
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(path.suffix + ".tmp")
-    tmp.write_text(json.dumps(value, indent=2) + "\n")
-    tmp.replace(path)
-
-
 def digest(path):
     with path.open("rb") as handle:
         return hashlib.file_digest(handle, "sha256").hexdigest()
 
 
-def download(url, target):
-    target.parent.mkdir(parents=True, exist_ok=True)
-    run(["curl", "-fsSL", "--retry", "3", "--continue-at", "-", "--output", target, url])
+def _latest_image():
+    def fetch(url):
+        return run(["curl", "-fsSL", "--retry", "3", url], stdout=subprocess.PIPE, text=True).stdout
+
+    latest = fetch(AUTOBUILDS + "latest-di-amd64-cloudinit.txt")
+    match = re.search(r"^(\d{8}T\d{6}Z)/(di-amd64-cloudinit-\1\.qcow2) ([1-9]\d*)$", latest, re.M)
+    if not match:
+        raise RuntimeError("Could not parse Gentoo latest image metadata")
+    stamp, filename, size = match.groups()
+    url = f"{AUTOBUILDS}{stamp}/{filename}"
+    sums = fetch(url + ".sha256")
+    checksum = re.search(r"^([0-9a-f]{64})  " + re.escape(filename) + r"$", sums, re.M)
+    if not checksum:
+        raise RuntimeError(f"Could not find SHA256 for {filename}")
+    return url, int(size), checksum[1]
+
+
+def _base_image():
+    url, size, checksum = _latest_image()
+    base = VM / "cache" / url.rsplit("/", 1)[1]
+    partial = base.with_suffix(".qcow2.part")
+    print(f"Preparing Gentoo cloud image: {base.name}", flush=True)
+    if base.is_file() and base.stat().st_size == size and digest(base) == checksum:
+        source = base
+    else:
+        base.parent.mkdir(parents=True, exist_ok=True)
+        if partial.exists() and partial.stat().st_size > size:
+            partial.unlink()
+        if not partial.exists() or partial.stat().st_size < size:
+            run(["curl", "-fsSL", "--retry", "3", "--continue-at", "-", "--output", partial, url])
+        if partial.stat().st_size != size or digest(partial) != checksum:
+            partial.unlink()
+            raise RuntimeError("Image checksum/size mismatch; discarded incomplete download")
+        source = partial
+    info = json.loads(run(["qemu-img", "info", "--output=json", source], capture_output=True).stdout)
+    if info["format"] != "qcow2" or info.get("backing-filename"):
+        raise RuntimeError("Expected a standalone qcow2 image")
+    if source == partial:
+        partial.replace(base)
+    return base
 
 
 def guest_repository(repo):
@@ -113,9 +140,7 @@ def console_output(from_start=False):
 class Workspace:
     def __init__(self):
         self.config = yaml.safe_load((VM / "vm-config.yaml").read_text())
-        self.lock = read_json(VM / "image.lock.json")
         self.disk = (ROOT / self.config["image"]).resolve()
-        self.base = VM / "cache" / self.lock["url"].rsplit("/", 1)[1]
         self.repos = self.config["repositories"]
         for name, repo in self.repos.items():
             if not re.fullmatch(r"[a-zA-Z0-9_-]+", name):
@@ -124,21 +149,7 @@ class Workspace:
             if not repo["resolved"].is_relative_to(ROOT):
                 raise RuntimeError(f"Repository {name} must be a submodule inside {ROOT}")
 
-    def download(self):
-        if self.base.exists() and digest(self.base) == self.lock["sha256"]:
-            return
-        partial = self.base.with_suffix(".qcow2.part")
-        if not partial.exists() or partial.stat().st_size != self.lock["size"]:
-            download(self.lock["url"], partial)
-        if partial.stat().st_size != self.lock["size"] or digest(partial) != self.lock["sha256"]:
-            partial.unlink()
-            raise RuntimeError("Image checksum/size mismatch; discarded incomplete download")
-        info = json.loads(run(["qemu-img", "info", "--output=json", partial], capture_output=True).stdout)
-        if info["format"] != "qcow2" or info.get("backing-filename"):
-            raise RuntimeError("Expected a standalone qcow2 image")
-        partial.replace(self.base)
-
-    def key(self):
+    def _prepare_key(self):
         if self.disk.exists() and not KEY.is_file():
             raise RuntimeError("SSH private key missing; restore vm/ssh/id_ed25519 from your backup")
         KEY.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -148,7 +159,6 @@ class Workspace:
         KEY.chmod(0o600)
         # Repair a missing public half without replacing an existing private key.
         KEY.with_suffix(".pub").write_bytes(run(["ssh-keygen", "-y", "-f", KEY], capture_output=True).stdout)
-        self.ssh_config()
 
     def ssh_config(self):
         (VM / "ssh").mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -171,7 +181,7 @@ class Workspace:
         )
         temporary.replace(config)
 
-    def seed(self):
+    def _create_seed(self):
         directory = VM / "seed"
         directory.mkdir(parents=True, exist_ok=True)
         data = {
@@ -196,14 +206,12 @@ class Workspace:
         run(["mcopy", "-i", temporary, directory / "user-data", directory / "meta-data", "::"])
         temporary.replace(VM / "seed.img")
 
-    def image(self):
+    def _create_disk(self, base):
         if self.disk.exists():
             return
-        if digest(self.base) != self.lock["sha256"]:
-            raise RuntimeError("Cached base checksum mismatch")
         self.disk.parent.mkdir(parents=True, exist_ok=True)
         temp = self.disk.with_suffix(".qcow2.tmp")
-        run(["qemu-img", "convert", "-f", "qcow2", "-O", "qcow2", self.base, temp])
+        run(["qemu-img", "convert", "-f", "qcow2", "-O", "qcow2", base, temp])
         run(["qemu-img", "resize", "-f", "qcow2", temp, self.config["disk_size"]])
         shutil.copyfile(self.config["firmware_vars"], VM / "OVMF_VARS.fd")
         temp.replace(self.disk)
@@ -411,10 +419,10 @@ class Workspace:
         if not self.disk.exists():
             if self.pid():
                 raise RuntimeError("Cannot create a disk while the VM is running")
-            self.download()
-            self.key()
-            self.seed()
-            self.image()
+            base = _base_image()
+            self._prepare_key()
+            self._create_seed()
+            self._create_disk(base)
         # configure creates or repairs the mounts after SSH becomes available.
         self.start(check_mounts=False)
         self.configure()
@@ -461,24 +469,10 @@ class Workspace:
         if self.disk.exists() and not pid:
             run(["qemu-img", "info", self.disk])
 
-    def refresh(self):
-        # Explicitly update the source lock only; never replace a working disk.
-        latest = subprocess.check_output(["curl", "-fsSL", "https://distfiles.gentoo.org/releases/amd64/autobuilds/latest-di-amd64-cloudinit.txt"], text=True)
-        match = re.search(r"^(\d{8}T\d{6}Z/di-amd64-cloudinit-\d{8}T\d{6}Z\.qcow2) (\d+)$", latest, re.M)
-        if not match:
-            raise RuntimeError("Could not parse Gentoo latest image metadata")
-        url = "https://distfiles.gentoo.org/releases/amd64/autobuilds/" + match[1]
-        sums = subprocess.check_output(["curl", "-fsSL", url + ".sha256"], text=True)
-        checksum = re.search(r"^([0-9a-f]{64})  " + re.escape(url.rsplit("/", 1)[1]) + r"$", sums, re.M)
-        if not checksum:
-            raise RuntimeError("Could not parse image SHA256")
-        write_json(VM / "image.lock.json", {"url": url, "sha256": checksum[1], "size": int(match[2])})
-        print("Source lock updated. Existing disks are preserved; the new source applies when creating a disk.")
-
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=["download", "key", "seed", "image", "setup", "start", "configure", "stop", "trim", "compact", "status", "refresh", *GUEST_COMMANDS])
+    parser.add_argument("action", choices=["setup", "start", "configure", "stop", "trim", "compact", "status", *GUEST_COMMANDS])
     parser.add_argument("arguments", nargs=argparse.REMAINDER, help="arguments passed to the guest command")
     args = parser.parse_args()
     if args.action == "exec" and not args.arguments:

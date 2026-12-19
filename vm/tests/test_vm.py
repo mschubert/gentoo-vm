@@ -1,6 +1,5 @@
 """Disk safety tests use tiny real qcow2 files; no VM or network required."""
 import importlib.util
-import json
 import os
 from pathlib import Path
 import subprocess
@@ -27,36 +26,101 @@ class DiskSafety(unittest.TestCase):
             patcher = patch.object(vm, name, value)
             patcher.start()
             self.addCleanup(patcher.stop)
-        self.base = self.root / "vm/cache/base.qcow2"
-        self.base.parent.mkdir()
-        subprocess.run(["qemu-img", "create", "-f", "qcow2", self.base, "16M"], check=True, capture_output=True)
         self.vars = self.root / "firmware-vars.fd"
         self.vars.write_bytes(b"test firmware")
         self.config = {"image": "vm/guest.qcow2", "disk_size": "32M", "firmware_vars": str(self.vars), "repositories": {}}
         (self.root / "vm/vm-config.yaml").write_text(yaml.safe_dump(self.config))
-        self.lock = {"url": "https://example.invalid/base.qcow2", "sha256": vm.digest(self.base), "size": self.base.stat().st_size}
-        (self.root / "vm/image.lock.json").write_text(json.dumps(self.lock))
+        # Exercise curl and qemu-img against a tiny local Gentoo mirror.
+        mirror = self.root / "autobuilds"
+        self.latest = mirror / "latest-di-amd64-cloudinit.txt"
+        self.upstream = self.publish_image("20261217T134558Z", "16M")
+        self.base = vm.VM / "cache" / self.upstream.name
+        self.base.parent.mkdir()
+        self.base.write_bytes(self.upstream.read_bytes())
+        self.enterContext(patch.object(vm, "AUTOBUILDS", mirror.as_uri() + "/"))
         self.workspace = vm.Workspace()
 
+    def publish_image(self, stamp, size):
+        image = self.latest.parent / stamp / f"di-amd64-cloudinit-{stamp}.qcow2"
+        image.parent.mkdir(parents=True)
+        subprocess.run(["qemu-img", "create", "-f", "qcow2", image, size], check=True, capture_output=True)
+        self.latest.write_text(f"# Latest\n{stamp}/{image.name} {image.stat().st_size}\n")
+        self.sums = image.with_suffix(".qcow2.sha256")
+        self.sums.write_text(f"# SHA256 HASH\n{vm.digest(image)}  {image.name}\n")
+        return image
+
+    def test_fresh_setup_downloads_and_prepares_boot_resources(self):
+        self.base.unlink()
+        (vm.VM / "workflow").mkdir()
+        (vm.VM / "workflow/guest-setup.sh").touch()
+        with patch.object(self.workspace, "_create_seed") as seed, \
+             patch.object(self.workspace, "start") as start, \
+             patch.object(self.workspace, "configure"), patch.object(self.workspace, "upload"), \
+             patch.object(self.workspace, "ssh"):
+            self.workspace.setup()
+        self.assertEqual(vm.digest(self.base), vm.digest(self.upstream))
+        self.assertTrue(vm.KEY.is_file())
+        self.assertTrue(vm.KEY.with_suffix(".pub").is_file())
+        seed.assert_called_once()
+        self.assertTrue(self.workspace.disk.is_file())
+        self.assertEqual((vm.VM / "OVMF_VARS.fd").read_bytes(), self.vars.read_bytes())
+        start.assert_called_once_with(check_mounts=False)
+
+    def test_resume_then_reuse_verified_cache(self):
+        partial = self.base.with_suffix(".qcow2.part")
+        partial.write_bytes(self.base.read_bytes()[:1024])
+        self.base.unlink()
+        self.assertEqual(vm._base_image(), self.base)
+        self.assertFalse(partial.exists())
+        self.upstream.unlink()
+        self.assertEqual(vm._base_image(), self.base)
+
+    def test_new_release_takes_precedence_over_cached_image(self):
+        image = self.publish_image("20261224T120000Z", "24M")
+        selected = vm._base_image()
+        self.assertEqual(selected, self.base.parent / image.name)
+        self.assertEqual(vm.digest(selected), vm.digest(image))
+        self.assertEqual(vm.digest(self.base), vm.digest(self.upstream))
+
+    def test_corrupt_cache_is_replaced(self):
+        self.base.write_bytes(b"x" * self.base.stat().st_size)
+        self.assertEqual(vm.digest(vm._base_image()), vm.digest(self.upstream))
+
+    def test_rejects_non_qcow2_even_with_matching_checksum(self):
+        self.base.write_bytes(b"x" * self.base.stat().st_size)
+        self.sums.write_text(f"{vm.digest(self.base)}  {self.base.name}\n")
+        with self.assertRaisesRegex(RuntimeError, "standalone qcow2"):
+            self.workspace.setup()
+        self.assertFalse(self.workspace.disk.exists())
+
+    def test_bad_metadata_fails_before_provisioning(self):
+        self.sums.write_text(f"{vm.digest(self.base)}  other.qcow2\n")
+        with self.assertRaisesRegex(RuntimeError, "SHA256"):
+            self.workspace.setup()
+        self.latest.write_text("invalid metadata\n")
+        with self.assertRaisesRegex(RuntimeError, "latest image metadata"):
+            self.workspace.setup()
+        self.assertFalse(vm.KEY.exists())
+        self.assertFalse(self.workspace.disk.exists())
+
     def test_repeated_image_preparation_preserves_disk_and_nvram(self):
-        self.workspace.image()
+        self.workspace._create_disk(self.base)
         original = vm.digest(self.workspace.disk)
         (self.root / "vm/OVMF_VARS.fd").write_bytes(b"changed by guest")
-        self.workspace.lock["sha256"] = "0" * 64
         self.workspace.config["disk_size"] = "64M"
         with patch.object(vm, "run", side_effect=AssertionError("must not recreate the disk")):
-            self.workspace.image()
+            self.workspace._create_disk(self.base)
         self.assertEqual(vm.digest(self.workspace.disk), original)
         self.assertEqual((self.root / "vm/OVMF_VARS.fd").read_bytes(), b"changed by guest")
 
     def test_existing_disk_is_preserved_without_metadata(self):
         self.workspace.disk.write_bytes(b"existing user disk")
         with patch.object(vm, "run", side_effect=AssertionError("must not touch an existing disk")):
-            self.workspace.image()
+            self.workspace._create_disk(self.base)
         self.assertEqual(self.workspace.disk.read_bytes(), b"existing user disk")
 
     def test_setup_reuses_existing_installation_without_base_image(self):
-        self.workspace.image()
+        self.workspace._create_disk(self.base)
         self.base.unlink()
         vm.KEY.parent.mkdir()
         vm.KEY.write_bytes(b"existing private key")
@@ -78,12 +142,12 @@ class DiskSafety(unittest.TestCase):
         self.assertEqual([vm.digest(path) for path in files], before)
 
     def test_existing_disk_requires_original_boot_files(self):
-        self.workspace.image()
+        self.workspace._create_disk(self.base)
         vm.KEY.parent.mkdir()
         paths = [vm.KEY, vm.VM / "OVMF_VARS.fd", vm.VM / "seed.img"]
         with patch.object(vm, "run", side_effect=AssertionError("must not regenerate missing files")):
             with self.assertRaisesRegex(RuntimeError, "private key missing"):
-                self.workspace.key()
+                self.workspace._prepare_key()
             for path in paths:
                 path.touch()
             for path in paths:
@@ -95,7 +159,7 @@ class DiskSafety(unittest.TestCase):
                     path.touch()
 
     def test_start_checks_configured_mounts_and_reports_how_to_repair(self):
-        self.workspace.image()
+        self.workspace._create_disk(self.base)
         vm.KEY.parent.mkdir()
         vm.KEY.touch()
         (vm.VM / "seed.img").touch()
@@ -116,10 +180,11 @@ class DiskSafety(unittest.TestCase):
 
     def test_corrupt_download_is_rejected_before_creating_disk(self):
         partial = self.base.with_suffix(".qcow2.part")
-        partial.write_bytes(b"x" * self.lock["size"])
+        partial.write_bytes(b"x" * self.base.stat().st_size)
         self.base.unlink()
         with self.assertRaisesRegex(RuntimeError, "checksum"):
-            self.workspace.download()
+            self.workspace.setup()
+        self.assertFalse(partial.exists())
         self.assertFalse(self.base.exists())
         self.assertFalse(self.workspace.disk.exists())
 
@@ -130,7 +195,7 @@ class DiskSafety(unittest.TestCase):
                     self.workspace.compact()
 
     def test_management_refuses_unverifiable_pid_without_mutation(self):
-        self.workspace.image()
+        self.workspace._create_disk(self.base)
         original = vm.digest(self.workspace.disk)
         firmware = (self.root / "vm/OVMF_VARS.fd").read_bytes()
         pidfile = self.state / "qemu.pid"
@@ -152,7 +217,7 @@ class DiskSafety(unittest.TestCase):
         self.assertEqual((self.root / "vm/OVMF_VARS.fd").read_bytes(), firmware)
 
     def test_compact_preserves_guest_visible_disk_contents(self):
-        self.workspace.image()
+        self.workspace._create_disk(self.base)
         subprocess.run(["qemu-io", "-f", "qcow2", "-c", "write -P 0x5a 1M 1M", self.workspace.disk], check=True, capture_output=True)
         snapshot = self.root / "original.qcow2"
         subprocess.run(["qemu-img", "convert", "-O", "qcow2", self.workspace.disk, snapshot], check=True)
