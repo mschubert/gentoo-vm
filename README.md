@@ -11,7 +11,7 @@ Check that the host provides KVM. Review CPU, memory, SSH port and firmware path
 in [vm/vm-config.yaml](vm/vm-config.yaml), then run from the checkout root.
 
 ```sh
-sudo pacman -S qemu-system-x86 qemu-img edk2-ovmf openssh git curl dosfstools mtools python-yaml
+yay -S qemu-system-x86 qemu-img edk2-ovmf openssh git curl dosfstools mtools python-yaml
 export PATH="$PWD/bin:$PATH"
 git submodule update --init --recursive
 gentoo-vm setup
