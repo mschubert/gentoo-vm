@@ -36,7 +36,10 @@ class Settings(unittest.TestCase):
 
     def test_mounts_reload_complete_fstab_before_mounting_without_git(self):
         fstab = self.etc / "fstab"
-        fstab.write_text("root / ext4 defaults 0 1\nrepo_gentoo /old 9p defaults 0 0\n")
+        fstab.write_text("root / ext4 defaults 0 1\n"
+                         "repo_local /var/db/repos/local 9p trans=virtio,rw 0 0\n"
+                         "repo_old /var/db/repos/old 9p trans=virtio,version=9p2000.L,msize=1048576,rw,nofail 0 0\n"
+                         "repo_gentoo /old 9p defaults 0 0\n")
         repos = self.src / "ebuild-dev-repositories"
         repos.write_text("gentoo\tgentoo\nscience\tsci checkout\n")
         for name, path in [("gentoo", "gentoo"), ("science", "sci checkout")]:
@@ -57,7 +60,8 @@ class Settings(unittest.TestCase):
         self.assertEqual(result.stdout.splitlines(),
                          ["daemon-reload", "metadata", "gentoo", "sci checkout", "daemon-reload"])
         lines = fstab.read_text().splitlines()
-        self.assertEqual([line.split()[0] for line in lines], ["root", "git_metadata", "repo_gentoo", "repo_science"])
+        self.assertEqual([line.split()[0] for line in lines],
+                         ["root", "repo_local", "git_metadata", "repo_gentoo", "repo_science"])
         self.assertIn(r"sci\040checkout", lines[-1])
 
     def install(self):

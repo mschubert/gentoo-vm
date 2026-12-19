@@ -7,6 +7,3 @@
 [submodule "sci"]
 	path = sci
 	url = https://github.com/gentoo/sci.git
-[submodule "mschubert"]
-	path = mschubert
-	url = https://github.com/mschubert/overlay.git

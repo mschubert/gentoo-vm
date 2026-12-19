@@ -36,6 +36,8 @@ mount_share() {
 
 configure_mounts() {
     local fstab=$1 repositories=$2 metadata=$3 name target
+    # Drop generated mounts for removed exports as well as current ones.
+    sed -Ei '\|^repo_[a-zA-Z0-9_-]+ /var/db/repos/[^ ]+ 9p trans=virtio,version=9p2000\.L,msize=1048576,rw,nofail 0 0$|d' "$fstab"
     register_share "$fstab" git_metadata "$metadata"
     while IFS=$'\t' read -r name target; do
         register_share "$fstab" "repo_$name" "$target"
