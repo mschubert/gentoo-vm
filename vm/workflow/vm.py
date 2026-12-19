@@ -375,8 +375,7 @@ class Workspace:
             for key, value in settings.items():
                 run(["git", "config", "--file", config, key, value])
             self.upload(config.read_bytes(), "/root/ebuild-dev.gitconfig")
-        self.ssh("git config --global --fixed-value --get-all include.path /root/ebuild-dev.gitconfig >/dev/null "
-                 "|| git config --global --add include.path /root/ebuild-dev.gitconfig")
+        self.ssh("bash /root/ebuild-dev-configure.sh --git")
 
     def repository_configuration(self):
         modules = configparser.ConfigParser(interpolation=None)
@@ -402,7 +401,7 @@ class Workspace:
             result += "\n"
         return result
 
-    def configure(self):
+    def _configure_portage(self):
         self.ssh("cloud-init status --wait")
         repos_conf = self.repository_configuration()
         self.upload(repos_conf.encode(), "/root/ebuild-dev-repos.conf")
@@ -414,6 +413,9 @@ class Workspace:
         self.upload((VM / "workflow/guest-configure.sh").read_bytes(), "/root/ebuild-dev-configure.sh")
         profile = self.config["profile"]
         self.ssh("bash /root/ebuild-dev-configure.sh " + shlex.quote(profile))
+
+    def configure(self):
+        self._configure_portage()
         self.configure_git()
 
     def setup(self):
@@ -424,11 +426,12 @@ class Workspace:
             self._prepare_key()
             self._create_seed()
             self._create_disk(base)
-        # configure creates or repairs the mounts after SSH becomes available.
         self.start(check_mounts=False)
-        self.configure()
+        # A fresh cloud image may lack Git until emerge installs @ebuild-dev.
+        self._configure_portage()
         self.upload((VM / "workflow/guest-setup.sh").read_bytes(), "/root/ebuild-dev-setup.sh")
         self.ssh("bash /root/ebuild-dev-setup.sh")
+        self.configure_git()
 
     def stop(self, force=False):
         pid = self.pid()

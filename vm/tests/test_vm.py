@@ -53,11 +53,14 @@ class DiskSafety(unittest.TestCase):
         self.base.unlink()
         (vm.VM / "workflow").mkdir()
         (vm.VM / "workflow/guest-setup.sh").touch()
+        phases = []
         with patch.object(self.workspace, "_create_seed") as seed, \
              patch.object(self.workspace, "start") as start, \
-             patch.object(self.workspace, "configure"), patch.object(self.workspace, "upload"), \
-             patch.object(self.workspace, "ssh"):
+             patch.object(self.workspace, "_configure_portage", side_effect=lambda: phases.append("portage")), \
+             patch.object(self.workspace, "upload"), patch.object(self.workspace, "ssh", side_effect=phases.append), \
+             patch.object(self.workspace, "configure_git", side_effect=lambda: phases.append("git")):
             self.workspace.setup()
+        self.assertEqual(phases, ["portage", "bash /root/ebuild-dev-setup.sh", "git"])
         self.assertEqual(vm.digest(self.base), vm.digest(self.upstream))
         self.assertTrue(vm.KEY.is_file())
         self.assertTrue(vm.KEY.with_suffix(".pub").is_file())
@@ -133,11 +136,13 @@ class DiskSafety(unittest.TestCase):
         with patch.object(self.workspace, "pid", return_value=123), \
              patch.object(vm, "run", side_effect=AssertionError("unexpected host command")), \
              patch.object(self.workspace, "wait_for_ssh") as wait, \
-             patch.object(self.workspace, "configure") as configure, \
+             patch.object(self.workspace, "_configure_portage") as portage, \
+             patch.object(self.workspace, "configure_git") as git, \
              patch.object(self.workspace, "upload"), patch.object(self.workspace, "ssh") as ssh:
             self.workspace.setup()
         wait.assert_called_once()
-        configure.assert_called_once()
+        portage.assert_called_once()
+        git.assert_called_once()
         ssh.assert_called_once_with("bash /root/ebuild-dev-setup.sh")
         self.assertEqual([vm.digest(path) for path in files], before)
 

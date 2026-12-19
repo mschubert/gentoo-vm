@@ -18,18 +18,36 @@ ensure_profile() {
     ln -s -- "$target" "$link"
 }
 
-mount_share() {
-    local tag=$1 target=$2 escaped
+register_share() {
+    local fstab=$1 tag=$2 target=$3 escaped
     mkdir -p "$target"
-    sed -i "\|^$tag |d" /etc/fstab
+    sed -i "\|^$tag |d" "$fstab"
     escaped=${target// /\\040}
-    echo "$tag $escaped 9p trans=virtio,version=9p2000.L,msize=1048576,rw,nofail 0 0" >> /etc/fstab
-    if ! mountpoint -q "$target"; then
-        if ! mount "$target"; then
-            echo "Cannot mount $tag; restart the VM to load the current QEMU shares." >&2
-            return 1
-        fi
+    echo "$tag $escaped 9p trans=virtio,version=9p2000.L,msize=1048576,rw,nofail 0 0" >> "$fstab"
+}
+
+mount_share() {
+    local target=$1
+    if ! mountpoint -q "$target" && ! mount "$target"; then
+        echo "Cannot mount $target; restart the VM to load the current QEMU shares." >&2
+        return 1
     fi
+}
+
+configure_mounts() {
+    local fstab=$1 repositories=$2 metadata=$3 name target
+    register_share "$fstab" git_metadata "$metadata"
+    while IFS=$'\t' read -r name target; do
+        register_share "$fstab" "repo_$name" "$target"
+    done < "$repositories"
+
+    # Let systemd regenerate all mount units before mount reads the new fstab.
+    systemctl daemon-reload
+    mount_share "$metadata"
+    while IFS=$'\t' read -r name target; do
+        mount_share "$target"
+        test "$(cat "$target/profiles/repo_name")" = "$name"
+    done < "$repositories"
 }
 
 ensure_tracking_branch() {
@@ -79,21 +97,27 @@ install_settings() {
     install -Dm644 "$src/ebuild-dev" "$etc/portage/sets/ebuild-dev"
 }
 
-main() {
-    local name target
-    modprobe 9pnet_virtio
-    mkdir -p /etc/portage /var/db/repos
-    mount_share git_metadata /var/db/repos/.git/modules
+configure_git() {
+    local src=$1 name target
+    if ! command -v git >/dev/null; then
+        echo "Git is missing in the guest. Run gentoo-vm setup to install @ebuild-dev." >&2
+        return 1
+    fi
     while IFS=$'\t' read -r name target; do
-        mount_share "repo_$name" "$target"
-        test "$(cat "$target/profiles/repo_name")" = "$name"
         # QEMU writes as the host owner; guest root must trust these exact paths.
-        if ! git config --global --get-all safe.directory | grep -Fxq "$target"; then
+        if ! git config --global --fixed-value --get-all safe.directory "$target" >/dev/null; then
             git config --global --add safe.directory "$target"
         fi
         ensure_tracking_branch "$target"
-    done < /root/ebuild-dev-repositories
-    systemctl daemon-reload
+    done < "$src/ebuild-dev-repositories"
+    git config --global --fixed-value --get-all include.path "$src/ebuild-dev.gitconfig" >/dev/null ||
+        git config --global --add include.path "$src/ebuild-dev.gitconfig"
+}
+
+configure_portage() {
+    modprobe 9pnet_virtio
+    mkdir -p /etc/portage /var/db/repos
+    configure_mounts /etc/fstab /root/ebuild-dev-repositories /var/db/repos/.git/modules
 
     # Preserve the image's original configuration outside repos.conf.
     if [ ! -f /etc/portage/.ebuild-dev-configured ]; then
@@ -111,5 +135,9 @@ main() {
 }
 
 if [[ ${BASH_SOURCE[0]} == "$0" ]]; then
-    main "$@"
+    if [[ $1 == --git ]]; then
+        configure_git /root
+    else
+        configure_portage "$@"
+    fi
 fi

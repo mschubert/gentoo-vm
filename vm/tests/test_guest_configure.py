@@ -28,8 +28,37 @@ class Settings(unittest.TestCase):
 
         workspace = vm.Workspace()
         with patch.object(workspace, "upload", side_effect=upload), \
-             patch.object(workspace, "ssh"), patch.object(workspace, "configure_git"):
+             patch.object(workspace, "ssh") as ssh, patch.object(workspace, "configure_git") as git:
             workspace.configure()
+        git.assert_called_once()
+        self.assertEqual([call.args[0] for call in ssh.call_args_list], [
+            "cloud-init status --wait", "bash /root/ebuild-dev-configure.sh " + workspace.config["profile"]])
+
+    def test_mounts_reload_complete_fstab_before_mounting_without_git(self):
+        fstab = self.etc / "fstab"
+        fstab.write_text("root / ext4 defaults 0 1\nrepo_gentoo /old 9p defaults 0 0\n")
+        repos = self.src / "ebuild-dev-repositories"
+        repos.write_text("gentoo\tgentoo\nscience\tsci checkout\n")
+        for name, path in [("gentoo", "gentoo"), ("science", "sci checkout")]:
+            profiles = self.etc / path / "profiles"
+            profiles.mkdir(parents=True)
+            (profiles / "repo_name").write_text(name + "\n")
+        script = r'''
+            source "$1"
+            git() { exit 127; }
+            systemctl() { echo "$1"; cp fstab loaded; }
+            mountpoint() { [[ -f "$2/.mounted" ]]; }
+            mount() { cmp -s fstab loaded || exit 1; echo "$1"; touch "$1/.mounted"; }
+            configure_mounts fstab "$2" metadata
+            configure_mounts fstab "$2" metadata
+        '''
+        result = subprocess.run(["bash", "-c", script, "mount-test", SCRIPT, repos],
+                                cwd=self.etc, check=True, capture_output=True, text=True)
+        self.assertEqual(result.stdout.splitlines(),
+                         ["daemon-reload", "metadata", "gentoo", "sci checkout", "daemon-reload"])
+        lines = fstab.read_text().splitlines()
+        self.assertEqual([line.split()[0] for line in lines], ["root", "git_metadata", "repo_gentoo", "repo_science"])
+        self.assertIn(r"sci\040checkout", lines[-1])
 
     def install(self):
         subprocess.run(["bash", "-c", 'source "$1"; install_settings "$2" "$3"',

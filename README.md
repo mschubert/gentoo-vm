@@ -24,7 +24,8 @@ Before creating the standalone sparse disk, `setup` checks the image size and
 SHA256 against Gentoo's HTTPS metadata. It skips OpenPGP verification of the
 checksum manifest.
 
-`setup` configures the guest, installs [@ebuild-dev](vm/portage/sets/ebuild-dev)
+`setup` mounts the repositories, configures Portage and installs
+[@ebuild-dev](vm/portage/sets/ebuild-dev), including Git. It then configures Git
 and leaves the VM running. Connect with `ssh -F vm/ssh/config gentoo-dev`
 (`127.0.0.1:2222` by default). Repeating `setup` on an existing disk skips image
 discovery and reuses the SSH key, seed and firmware variables.

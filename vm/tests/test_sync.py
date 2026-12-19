@@ -81,6 +81,20 @@ class NativeSync(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.git("-C", self.checkout, "branch", "--show-current").stdout.strip(), "master")
 
+    def test_git_phase_sets_trust_tracking_and_identity_once(self):
+        env = dict(self.env, GIT_CONFIG_GLOBAL=str(self.root / "gitconfig"))
+        (self.root / "ebuild-dev-repositories").write_text(f"science\t{self.checkout}\n")
+        config = self.root / "ebuild-dev.gitconfig"
+        config.write_text("[user]\nname = Guest Developer\n")
+        subprocess.run(["bash", "-c", 'source "$1"; configure_git "$2"; configure_git "$2"',
+                        "git-test", SCRIPT, self.root], env=env, check=True, capture_output=True)
+        for key, value in [("safe.directory", self.checkout), ("include.path", config)]:
+            result = self.git("config", "--global", "--get-all", key, env=env)
+            self.assertEqual(result.stdout.splitlines(), [str(value)])
+        self.assertEqual(self.git("config", "--global", "--includes", "user.name", env=env).stdout.strip(),
+                         "Guest Developer")
+        self.assertEqual(self.git("-C", self.checkout, "branch", "--show-current").stdout.strip(), "gentoo-vm")
+
     def test_mirrored_submodule_paths_keep_git_metadata_usable(self):
         guest = self.root / "guest/var/db/repos"
         shutil.copytree(self.host / ".git/modules", guest / ".git/modules")
