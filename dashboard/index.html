@@ -29,10 +29,12 @@
   main { width: min(1060px, 94%); margin: 36px auto }
   header, nav, .brand, .filters, .bar { display: flex; align-items: center; gap: 12px }
   header, nav { justify-content: space-between; flex-wrap: wrap }
-  .brand { font-weight: 700; font-size: 17px }
-  h1 { font-size: clamp(30px, 5vw, 44px); letter-spacing: -.045em; margin: 26px 0 0 }
-  p, footer, small, header { color: var(--muted); font-size: 14px }
-  p { margin: 2px 0 24px }
+  header { background: #363054; color: #e4dff5; font-size: 14px; padding: 10px 16px; border-radius: 10px }
+  .brand-title { display: flex; align-items: center; flex-wrap: wrap; gap: 12px }
+  .brand { color: #ddd4fa; font-weight: 700; font-size: 17px }
+  h1 { color: #fff; font-size: 17px; font-weight: 600; margin: 0 }
+  p, footer, small { color: var(--muted); font-size: 14px }
+  p { margin: 14px 0 18px }
   .bar { gap: 3px; border-radius: 6px; overflow: hidden; margin-bottom: 20px }
   .bar span { height: 10px; background: var(--dot) }
   nav { margin-bottom: 16px }
@@ -50,6 +52,11 @@
   table { width: 100%; text-align: left; border-collapse: collapse }
   th, td { padding: 14px 18px; overflow-wrap: anywhere }
   th { font-size: 13px; font-weight: 600; color: var(--muted); background: var(--heading) }
+  th button { background: transparent; border: 0; padding: 0; font: inherit; text-align: left }
+  th button:hover { color: var(--text); text-decoration: underline }
+  .sort-indicator::before { content: '↕'; margin-left: 6px }
+  th[aria-sort=ascending] .sort-indicator::before { content: '↑' }
+  th[aria-sort=descending] .sort-indicator::before { content: '↓' }
   td { border-top: 1px solid var(--divider); font: 14px/1.45 ui-monospace, monospace }
   tr:hover { background: var(--hover) }
   a { color: var(--link); text-decoration: none }
@@ -68,8 +75,9 @@
     header, nav { gap: 8px }
     input { width: 100% }
     button { font-size: 13px; padding: 7px 9px }
-    thead { display: none }
-    tr:not([hidden]) { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; padding: 14px;
+    thead tr { display: grid; grid-template-columns: 1fr 1fr; background: var(--heading) }
+    thead th:nth-child(2), thead th:nth-child(3) { display: none }
+    tbody tr:not([hidden]) { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; padding: 14px;
       border-top: 1px solid var(--divider) }
     td { padding: 0; border: 0 }
     td:first-child { width: auto; grid-column: 1/-1 }
@@ -85,17 +93,19 @@
 <body>
 <main>
   <header>
-    <a class="brand" href="https://github.com/gentoo/sci">
-      <svg width="32" height="32" viewBox="0 0 32 32" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2">
-        <ellipse cx="16" cy="16" rx="15" ry="6" transform="rotate(45 16 16)"/>
-        <ellipse cx="16" cy="16" rx="15" ry="6" transform="rotate(-45 16 16)"/>
-        <circle cx="16" cy="16" r="2" fill="currentColor"/>
-      </svg>
-      Gentoo Science
-    </a>
+    <div class="brand-title">
+      <a class="brand" href="https://github.com/gentoo/sci">
+        <svg width="32" height="32" viewBox="0 0 32 32" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2">
+          <ellipse cx="16" cy="16" rx="15" ry="6" transform="rotate(45 16 16)"/>
+          <ellipse cx="16" cy="16" rx="15" ry="6" transform="rotate(-45 16 16)"/>
+          <circle cx="16" cy="16" r="2" fill="currentColor"/>
+        </svg>
+        Gentoo Science
+      </a>
+      <h1>Package status</h1>
+    </div>
     <span>Last checked {{ checked }}</span>
   </header>
-  <h1>Package status</h1>
   <p>{{ counts.Outdated }} of {{ rows|length }} packages maintained by {{ maintainer }} have newer upstream releases.</p>
   <div class="bar" aria-hidden="true">
     {% for status in statuses if counts[status] %}
@@ -113,11 +123,16 @@
   </nav>
   <section>
     <table aria-label="Science overlay and upstream versions">
-      <thead><tr><th>Package</th><th>Science</th><th>Upstream</th><th>Status</th></tr></thead>
+      <thead><tr>
+        <th scope="col" data-sort="package" aria-sort="ascending"><button type="button">Package<span class="sort-indicator" aria-hidden="true"></span></button></th>
+        <th scope="col">Science</th>
+        <th scope="col">Upstream</th>
+        <th scope="col" data-sort="status"><button type="button">Status<span class="sort-indicator" aria-hidden="true"></span></button></th>
+      </tr></thead>
       <tbody>
       {% for row in rows %}
         {% set category, name = row.atom.split('/') %}
-        <tr data-status="{{ row.status }}">
+        <tr data-status="{{ row.status }}" data-status-rank="{{ statuses.index(row.status) }}">
           <td><a href="https://github.com/gentoo/sci/tree/master/{{ row.atom }}"><span>{{ category }}/</span>{{ name }}</a></td>
           <td data-title="Science">{{ row.packaged or '—' }}</td>
           <td data-title="Upstream">
@@ -140,6 +155,24 @@
 <script>
   const search = document.querySelector('input');
   const buttons = document.querySelectorAll('button[data-filter]');
+  const tbody = document.querySelector('tbody');
+  const rows = [...tbody.rows];
+  const sortHeaders = document.querySelectorAll('th[data-sort]');
+  for (const header of sortHeaders) {
+    header.querySelector('button').addEventListener('click', () => {
+      const descending = header.getAttribute('aria-sort') === 'ascending';
+      for (const other of sortHeaders) other.removeAttribute('aria-sort');
+      header.setAttribute('aria-sort', descending ? 'descending' : 'ascending');
+      const sorted = [...rows];
+      if (header.dataset.sort === 'status') {
+        const direction = descending ? -1 : 1;
+        sorted.sort((a, b) => direction * (a.dataset.statusRank - b.dataset.statusRank));
+      } else if (descending) {
+        sorted.reverse();
+      }
+      tbody.append(...sorted);
+    });
+  }
   function filter() {
     const status = document.querySelector('button[aria-pressed=true]').dataset.filter;
     const query = search.value.trim().toLowerCase();

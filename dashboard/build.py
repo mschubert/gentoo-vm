@@ -92,7 +92,7 @@ def build(overlay, output):
         if not row["source"]:
             row["reason"] = "No supported upstream ID"
 
-    rows.sort(key=lambda row: STATUSES.index(row["status"]))
+    rows.sort(key=lambda row: (row["atom"].split("/")[1].casefold(), row["atom"]))
     counts = Counter(row["status"] for row in rows)
     print(f"{len(rows)} packages: {dict(counts)}")
     env = Environment(loader=FileSystemLoader(Path(__file__).parent), autoescape=True)

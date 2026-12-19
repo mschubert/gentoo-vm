@@ -14,8 +14,8 @@ class Dashboard(unittest.TestCase):
         self.overlay = Path(temp.name) / "sci"
         self.output = Path(temp.name) / "site"
 
-    def package(self, name, ids="", email=build.MAINTAINER):
-        directory = self.overlay / "sci-test" / name
+    def package(self, name, ids="", email=build.MAINTAINER, category="sci-test"):
+        directory = self.overlay / category / name
         directory.mkdir(parents=True)
         (directory / "metadata.xml").write_text(f"""
         <pkgmetadata>
@@ -62,6 +62,25 @@ class Dashboard(unittest.TestCase):
         self.assertIn("&lt;bad&gt;", html)
         self.assertNotIn("javascript:", html)
         self.assertEqual(html.count('data-status="Review"'), 2)
+
+    def test_orders_by_package_name_across_categories_and_statuses(self):
+        source = '<remote-id type="pypi">test</remote-id>'
+        self.package("zeta", source, category="dev-python")
+        self.package("alpha", source, category="sci-test")
+        self.package("beta")
+        data = {
+            "dev-python/zeta": {"version": "2.0"},
+            "sci-test/alpha": {"version": "1.10"},
+        }
+        with patch.object(build, "releases", return_value=data):
+            build.build(self.overlay, self.output)
+        html = (self.output / "index.html").read_text()
+        self.assertLess(html.index("/master/sci-test/alpha"), html.index("/master/sci-test/beta"))
+        self.assertLess(html.index("/master/sci-test/beta"), html.index("/master/dev-python/zeta"))
+        self.assertIn('data-sort="package" aria-sort="ascending"', html)
+        self.assertIn('data-status="Outdated" data-status-rank="0"', html)
+        self.assertIn('data-status="Review" data-status-rank="1"', html)
+        self.assertIn('data-status="Current" data-status-rank="2"', html)
 
     def test_empty_or_failed_checks_do_not_publish(self):
         with patch.object(build, "releases", return_value={}):
