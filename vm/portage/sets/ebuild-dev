@@ -1,7 +1,6 @@
 # Development baseline selected by setup as @ebuild-dev.
 llvm-core/clang
 llvm-core/llvm
-dev-lang/python:3.13
 dev-lang/python:3.14
 dev-lang/python:3.15
 dev-python/numpy
