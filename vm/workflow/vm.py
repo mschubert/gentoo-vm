@@ -25,7 +25,7 @@ ROOT = Path(__file__).resolve().parents[2]
 VM = ROOT / "vm"
 STATE = VM / "state"
 KEY = VM / "ssh/id_ed25519"
-GUEST_COMMANDS = ("emerge", "ebuild", "eselect", "pkgdev", "pkgcheck")
+GUEST_COMMANDS = ("emerge", "ebuild", "eselect", "pkgdev", "pkgcheck", "exec")
 
 
 def run(args, **kwargs):
@@ -315,7 +315,7 @@ class Workspace:
         if command == "ebuild" and cwd is not None:
             arguments = [str(self.guest_path(Path(cwd) / arg) or arg) if arg.endswith(".ebuild") else arg
                          for arg in arguments]
-        remote = shlex.join([command, *arguments])
+        remote = shlex.join(arguments if command == "exec" else [command, *arguments])
         if command in ("emerge", "ebuild"):
             variables = ("FEATURES", "USE", "MAKEOPTS", "OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS",
                          "NUMEXPR_NUM_THREADS", "NUMBA_NUM_THREADS")
@@ -472,6 +472,8 @@ def main():
     parser.add_argument("action", choices=["download", "key", "seed", "image", "setup", "start", "configure", "stop", "trim", "compact", "status", "refresh", *GUEST_COMMANDS])
     parser.add_argument("arguments", nargs=argparse.REMAINDER, help="arguments passed to the guest command")
     args = parser.parse_args()
+    if args.action == "exec" and not args.arguments:
+        parser.error("exec requires a guest command")
     if args.action == "stop" and args.arguments not in ([], ["--force"]):
         parser.error("stop accepts only --force")
     if args.action not in (*GUEST_COMMANDS, "stop") and args.arguments:
@@ -479,7 +481,7 @@ def main():
     invocation_directory = Path.cwd()
     os.chdir(ROOT)
     if args.action in GUEST_COMMANDS:
-        directory = invocation_directory if args.action in ("ebuild", "pkgdev", "pkgcheck") else None
+        directory = invocation_directory if args.action in ("ebuild", "pkgdev", "pkgcheck", "exec") else None
         return Workspace().guest_command(args.action, args.arguments, cwd=directory)
     if args.action == "status":
         return Workspace().status()

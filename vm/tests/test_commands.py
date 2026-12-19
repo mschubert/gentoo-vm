@@ -1,5 +1,6 @@
 """Command forwarding and stopped-VM behavior without starting a guest."""
 import importlib.util
+import io
 import os
 from pathlib import Path
 import shlex
@@ -76,7 +77,24 @@ class GuestCommand(unittest.TestCase):
                     command = run.call_args.args[0]
                     self.assertEqual(command[:-1], ["ssh", "-A", "gentoo-dev"] if name == "pkgdev"
                                      else ["ssh", "gentoo-dev"])
-                    self.assertEqual(shlex.split(command[-1]), [name, *arguments])
+                    self.assertEqual(shlex.split(command[-1]), arguments if name == "exec" else [name, *arguments])
+
+    def test_exec_requires_a_command(self):
+        with patch.object(vm.sys, "argv", ["gentoo-vm", "exec"]), \
+             patch.object(vm.sys, "stderr", new_callable=io.StringIO) as stderr:
+            with self.assertRaises(SystemExit) as error:
+                vm.main()
+            self.assertEqual(error.exception.code, 2)
+            self.assertIn("exec requires a guest command", stderr.getvalue())
+
+    def test_exec_preserves_tty_without_agent_or_wrapper_environment(self):
+        with patch.dict(os.environ, USE="test"), patch.object(vm, "run") as run, \
+             patch.object(vm.sys.stdin, "isatty", return_value=True), \
+             patch.object(vm.sys.stdout, "isatty", return_value=True):
+            for name in ("pkgdev", "emerge"):
+                self.workspace.guest_command("exec", [name, "--help"])
+                self.assertEqual(run.call_args.args[0],
+                                 ["ssh", "-t", "-F", str(vm.VM / "ssh/config"), "gentoo-dev", name + " --help"])
 
     def test_portage_environment_is_forwarded_as_literal_values(self):
         environment = {"FEATURES": "test -network-sandbox", "USE": "test $(touch /tmp/should-not-exist)",
@@ -91,7 +109,7 @@ class GuestCommand(unittest.TestCase):
             for name in vm.GUEST_COMMANDS:
                 with self.subTest(command=name):
                     self.workspace.guest_command(name, ["--help"])
-                    expected = [name, "--help"]
+                    expected = ["--help"] if name == "exec" else [name, "--help"]
                     if name in ("emerge", "ebuild"):
                         expected = ["env", *[f"{key}={environment[key]}" for key in
                                             ("FEATURES", "USE", "MAKEOPTS", "OMP_NUM_THREADS",
@@ -115,6 +133,7 @@ class GuestCommand(unittest.TestCase):
                 ebuild = cwd / "package-1.ebuild"
                 mapped = guest + "/package-1.ebuild"
                 cases = [
+                    ("exec", ["cat", "a file"], cwd, ["cat", "a file"]),
                     ("pkgcheck", ["scan", "."], cwd, ["scan", "."]),
                     ("ebuild", ["--force", ebuild.name, "manifest"], cwd, ["--force", mapped, "manifest"]),
                     ("ebuild", [str(ebuild), "test"], cwd, [mapped, "test"]),
@@ -124,7 +143,8 @@ class GuestCommand(unittest.TestCase):
                     with self.subTest(command=command, arguments=arguments):
                         self.workspace.guest_command(command, arguments, cwd=invocation)
                         prefix = ["cd", "--", guest, "&&", "exec"] if invocation == cwd else []
-                        self.assertEqual(shlex.split(run.call_args.args[0][-1]), [*prefix, command, *expected])
+                        argv = expected if command == "exec" else [command, *expected]
+                        self.assertEqual(shlex.split(run.call_args.args[0][-1]), prefix + argv)
 
 if __name__ == "__main__":
     unittest.main()

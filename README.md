@@ -78,6 +78,9 @@ ebuild sci/sci-biology/bx-python/bx-python-0.15.1.ebuild manifest
 eselect profile list
 pkgdev --help
 pkgcheck scan .             # run from a package directory
+gentoo-vm exec cat /var/lib/portage/world       # selected packages
+gentoo-vm exec cat /var/lib/portage/world_sets  # selected sets
+gentoo-vm exec bash
 gentoo-vm status
 gentoo-vm trim              # return guest free blocks to the host
 gentoo-vm stop              # graceful shutdown
@@ -100,7 +103,11 @@ the recorded QEMU PID; if it cannot be verified, run management commands from th
 host terminal. After an unclean shutdown, remove a stale `vm/state/qemu.pid`
 only after confirming that QEMU has exited.
 
-When invoked inside a host repository, `ebuild`, `pkgdev` and `pkgcheck` run from
+`gentoo-vm exec COMMAND [ARG ...]` runs an arbitrary command as guest root.
+It passes arguments literally. Use `gentoo-vm exec sh -c '...'` for shell syntax.
+Only the dedicated wrappers forward build variables or the SSH agent.
+
+When invoked inside a host repository, `ebuild`, `pkgdev`, `pkgcheck` and `gentoo-vm exec` run from
 the corresponding directory in `/var/db/repos/`. The `ebuild` wrapper also maps
 relative and absolute host ebuild paths into the shared guest repositories.
 `configure` copies the host Git name, email and signing settings into a separate
