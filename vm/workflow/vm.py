@@ -67,7 +67,8 @@ def _base_image():
         if partial.exists() and partial.stat().st_size > size:
             partial.unlink()
         if not partial.exists() or partial.stat().st_size < size:
-            run(["curl", "-fsSL", "--retry", "3", "--continue-at", "-", "--output", partial, url])
+            progress = "--progress-bar" if sys.stderr.isatty() else "--silent"
+            run(["curl", "-fSL", progress, "--retry", "3", "--continue-at", "-", "--output", partial, url])
         if partial.stat().st_size != size or digest(partial) != checksum:
             partial.unlink()
             raise RuntimeError("Image checksum/size mismatch; discarded incomplete download")
