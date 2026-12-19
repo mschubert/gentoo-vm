@@ -7,8 +7,10 @@ stay on the guest disk.
 
 ## First setup
 
-Check that the host provides KVM. Review CPU, memory, SSH port and firmware paths
-in [vm/vm-config.yaml](vm/vm-config.yaml), then run from the checkout root.
+Check that the host supports KVM and x86-64-v3, the CPU baseline for guest
+source builds in [make.conf](vm/portage/make.conf). Review CPU, memory, SSH
+port and firmware paths in [vm/vm-config.yaml](vm/vm-config.yaml), then run
+from the checkout root.
 
 ```sh
 yay -S qemu-system-x86 qemu-img edk2-ovmf openssh git curl dosfstools mtools python-yaml
