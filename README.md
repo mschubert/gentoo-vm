@@ -69,8 +69,8 @@ the VM. Management commands do not wait for guest commands.
 
 ## Repositories and updates
 
-**`emerge --sync` changes the host checkouts.** The guest shares `gentoo`, `guru`,
-`sci` (Portage name `science`), `mschubert` and their Git metadata. Avoid
+**`emerge --sync` changes the host checkouts.** The guest shares `gentoo`, `guru`
+and `sci` (Portage name `science`) along with their Git metadata. Avoid
 simultaneous Git operations on the same checkout.
 
 ```sh

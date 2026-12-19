@@ -1,0 +1,144 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Package status · Gentoo Science</title>
+<style>
+  * { box-sizing: border-box }
+  body { margin: 0; background: #f5f6fa; color: #242239; font: 15px/1.5 system-ui, sans-serif }
+  main { width: min(1060px, 94%); margin: 36px auto }
+  header, nav, .brand, .filters, .bar { display: flex; align-items: center; gap: 12px }
+  header, nav { justify-content: space-between; flex-wrap: wrap }
+  .brand { color: #534597; font-weight: 700; font-size: 17px }
+  h1 { font-size: clamp(30px, 5vw, 44px); letter-spacing: -.045em; margin: 26px 0 0 }
+  p, footer, small, header { color: #64617a; font-size: 14px }
+  p { margin: 2px 0 24px }
+  .outdated { --ink: #ab391f; --bg: #ffede6; --dot: #e76641 }
+  .current { --ink: #096553; --bg: #def6ed; --dot: #1c9a7e }
+  .review { --ink: #835800; --bg: #fff3cc; --dot: #dda72a }
+  .bar { gap: 3px; border-radius: 6px; overflow: hidden; margin-bottom: 20px }
+  .bar span { height: 10px; background: var(--dot) }
+  nav { margin-bottom: 16px }
+  button, input { background: white; color: inherit; border: 1px solid #dcdbe7; border-radius: 8px;
+    font: inherit; padding: 8px 13px }
+  button { cursor: pointer; font-size: 14px }
+  button:hover, input:focus { border-color: #6754b2 }
+  button[aria-pressed=true] { background: #363054; color: white; border-color: #363054 }
+  button b { margin-left: 6px; font-variant-numeric: tabular-nums }
+  .filters { flex-wrap: wrap; gap: 6px }
+  .dot::before { content: ''; display: inline-block; border-radius: 50%; width: 8px; height: 8px;
+    background: var(--dot); margin-right: 7px }
+  section { border: 1px solid #e1dfec; border-radius: 14px; background: white; overflow: hidden }
+  table { width: 100%; text-align: left; border-collapse: collapse }
+  th, td { padding: 14px 18px; overflow-wrap: anywhere }
+  th { font-size: 13px; font-weight: 600; color: #605d75; background: #f0eff7 }
+  td { border-top: 1px solid #ebeaf2; font: 14px/1.45 ui-monospace, monospace }
+  tr:hover { background: #faf9ff }
+  a { color: #5443a0; text-decoration: none }
+  a:hover, a:focus { text-decoration: underline }
+  td:first-child { width: 44% }
+  td:first-child a { color: #252239; font-weight: bold }
+  td:first-child span { color: #716e84; font-weight: normal }
+  td:last-child { white-space: nowrap }
+  .label { font: 600 13px/1.5 system-ui, sans-serif; display: inline-block; padding: 3px 10px;
+    border-radius: 16px; background: var(--bg); color: var(--ink) }
+  small { display: block; font: 12px/1.5 system-ui, sans-serif }
+  footer { margin: 18px 0 }
+  #empty { text-align: center; margin: 32px }
+  @media (max-width: 760px) {
+    main { margin: 20px auto }
+    header, nav { gap: 8px }
+    input { width: 100% }
+    button { font-size: 13px; padding: 7px 9px }
+    thead { display: none }
+    tr:not([hidden]) { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; padding: 14px;
+      border-top: 1px solid #ebeaf2 }
+    td { padding: 0; border: 0 }
+    td:first-child { width: auto; grid-column: 1/-1 }
+    td[data-title]::before { content: attr(data-title); display: block; color: #64617a;
+      font: 12px/1.6 system-ui, sans-serif }
+    td:last-child { grid-row: 2; grid-column: 1/-1 }
+  }
+  @media (max-width: 470px) {
+    .filters { display: grid; width: 100%; grid-template-columns: 1fr 1fr }
+  }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <a class="brand" href="https://github.com/gentoo/sci">
+      <svg width="32" height="32" viewBox="0 0 32 32" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2">
+        <ellipse cx="16" cy="16" rx="15" ry="6" transform="rotate(45 16 16)"/>
+        <ellipse cx="16" cy="16" rx="15" ry="6" transform="rotate(-45 16 16)"/>
+        <circle cx="16" cy="16" r="2" fill="currentColor"/>
+      </svg>
+      Gentoo Science
+    </a>
+    <span>Last checked {{ checked }}</span>
+  </header>
+  <h1>Package status</h1>
+  <p>{{ counts.Outdated }} of {{ rows|length }} packages maintained by {{ maintainer }} have newer upstream releases.</p>
+  <div class="bar" aria-hidden="true">
+    {% for status in statuses if counts[status] %}
+    <span class="{{ status|lower }}" style="flex: {{ counts[status] }}"></span>
+    {% endfor %}
+  </div>
+  <nav aria-label="Filter packages">
+    <div class="filters">
+      <button aria-pressed="true" data-filter="">All <b>{{ rows|length }}</b></button>
+      {% for status in statuses %}
+      <button aria-pressed="false" class="dot {{ status|lower }}" data-filter="{{ status }}">{{ status }} <b>{{ counts[status] }}</b></button>
+      {% endfor %}
+    </div>
+    <input type="search" placeholder="Search packages…" aria-label="Search packages">
+  </nav>
+  <section>
+    <table aria-label="Science overlay and upstream versions">
+      <thead><tr><th>Package</th><th>Science</th><th>Upstream</th><th>Status</th></tr></thead>
+      <tbody>
+      {% for row in rows %}
+        {% set category, name = row.atom.split('/') %}
+        <tr data-status="{{ row.status }}">
+          <td><a href="https://github.com/gentoo/sci/tree/master/{{ row.atom }}"><span>{{ category }}/</span>{{ name }}</a></td>
+          <td data-title="Science">{{ row.packaged or '—' }}</td>
+          <td data-title="Upstream">
+            {% if row.url %}<a href="{{ row.url }}">{{ row.upstream }}</a>{% else %}{{ row.upstream or '—' }}{% endif %}
+          </td>
+          <td><span class="dot label {{ row.status|lower }}">{{ row.status }}</span>
+            {% if row.reason %}<small>{{ row.reason }}</small>{% endif %}
+          </td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    <p id="empty" hidden>No packages match these filters.</p>
+  </section>
+  <footer>
+    Updated daily from the Science overlay, PyPI and GitHub releases.
+    Review indicates a missing result, an unfamiliar version format or an overlay version ahead of upstream.
+  </footer>
+</main>
+<script>
+  const search = document.querySelector('input');
+  const buttons = document.querySelectorAll('button[data-filter]');
+  function filter() {
+    const status = document.querySelector('button[aria-pressed=true]').dataset.filter;
+    const query = search.value.trim().toLowerCase();
+    for (const row of document.querySelectorAll('tbody tr')) {
+      row.hidden = (status && row.dataset.status !== status) ||
+                   !row.cells[0].textContent.toLowerCase().includes(query);
+    }
+    document.querySelector('#empty').hidden = !!document.querySelector('tbody tr:not([hidden])');
+  }
+  for (const button of buttons) {
+    button.addEventListener('click', () => {
+      for (const other of buttons) other.setAttribute('aria-pressed', other === button);
+      filter();
+    });
+  }
+  search.addEventListener('input', filter);
+</script>
+</body>
+</html>
