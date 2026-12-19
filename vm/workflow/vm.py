@@ -139,6 +139,8 @@ class Workspace:
         partial.replace(self.base)
 
     def key(self):
+        if self.disk.exists() and not KEY.is_file():
+            raise RuntimeError("SSH private key missing; restore vm/ssh/id_ed25519 from your backup")
         KEY.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
         KEY.parent.chmod(0o700)
         if not KEY.exists():
@@ -249,12 +251,13 @@ class Workspace:
     def escape(value):
         return str(value).replace(",", ",,")
 
-    def start(self):
+    def start(self, *, check_mounts=True):
         running = self.pid()
-        if not self.disk.exists():
+        if not self.disk.is_file():
             raise RuntimeError("Disk missing; run bin/gentoo-vm setup")
-        if not KEY.exists():
-            raise RuntimeError("SSH private key missing; restore vm/ssh/id_ed25519 from your backup")
+        for path in (KEY, VM / "OVMF_VARS.fd", VM / "seed.img"):
+            if not path.is_file():
+                raise RuntimeError(f"Missing {path}; restore it from your VM backup")
         for name, repo in self.repos.items():
             repo_name = repo["resolved"] / "profiles/repo_name"
             if not repo_name.is_file():
@@ -267,6 +270,12 @@ class Workspace:
             run(self.qemu_args())
         with console_output(from_start=not running):
             self.wait_for_ssh()
+        if check_mounts and self.repos:
+            paths = ["/var/db/repos/.git/modules", *(guest_repository(repo) for repo in self.repos.values())]
+            self.ssh("if test -f /etc/portage/.ebuild-dev-configured; then "
+                     f"for path in {shlex.join(map(str, paths))}; do "
+                     'mountpoint -q "$path" || { echo "Missing mount $path; run gentoo-vm configure" >&2; exit 1; }; '
+                     "done; fi")
 
     def wait_for_ssh(self):
         maximum = float(self.config["ssh_timeout"])
@@ -402,12 +411,15 @@ class Workspace:
         self.configure_git()
 
     def setup(self):
-        self.pid()
-        self.download()
-        self.key()
-        self.seed()
-        self.image()
-        self.start()
+        if not self.disk.exists():
+            if self.pid():
+                raise RuntimeError("Cannot create a disk while the VM is running")
+            self.download()
+            self.key()
+            self.seed()
+            self.image()
+        # configure creates or repairs the mounts after SSH becomes available.
+        self.start(check_mounts=False)
         self.configure()
         self.upload((VM / "workflow/guest-setup.sh").read_bytes(), "/root/ebuild-dev-setup.sh")
         self.ssh("bash /root/ebuild-dev-setup.sh")

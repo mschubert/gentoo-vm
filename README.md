@@ -28,8 +28,9 @@ cloud-init, mounts the repositories, and installs the packages in
 `127.0.0.1:2222` by default, with key authentication and a dedicated known-hosts file.
 The private key is `vm/ssh/id_ed25519`; preserve it alongside the disk.
 
-`gentoo-vm start` boots the VM and waits for SSH. The guest mounts repositories
-using the fstab entries written during setup. `gentoo-vm configure` waits for
+`gentoo-vm start` boots the VM, waits for SSH and checks the configured repository
+mounts. The guest uses the fstab entries written during setup. If a mount is
+missing, the VM stays running for repair. `gentoo-vm configure` waits for
 cloud-init, configures mounts and Portage, and refreshes the baseline package set
 without installing packages. Use it after changing repository configuration or
 `vm/packages.txt`, or to repair missing mounts or an invalid profile. Valid profile
@@ -158,8 +159,9 @@ passes your ebuild tests.
 This reproduces provisioning from a pinned base and a declared package set;
 package versions follow the host checkouts and available Gentoo binpackages.
 Portage logs package operations in `/var/log/emerge.log` in the guest. Repeating
-`setup` preserves any existing disk and firmware variables, even after changing
-the upstream image lock or configured disk size.
+`setup` on an existing disk skips the base image download and reuses the SSH
+key, seed and firmware variables. Keep these files together when backing up
+the VM. Restore missing files before starting an existing disk.
 
 To prepare the image without booting the VM:
 

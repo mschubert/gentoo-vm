@@ -55,6 +55,65 @@ class DiskSafety(unittest.TestCase):
             self.workspace.image()
         self.assertEqual(self.workspace.disk.read_bytes(), b"existing user disk")
 
+    def test_setup_reuses_existing_installation_without_base_image(self):
+        self.workspace.image()
+        self.base.unlink()
+        vm.KEY.parent.mkdir()
+        vm.KEY.write_bytes(b"existing private key")
+        (vm.VM / "seed.img").write_bytes(b"existing seed")
+        (vm.VM / "workflow").mkdir()
+        (vm.VM / "workflow/guest-setup.sh").touch()
+        self.workspace.config["ssh_port"] = 2222
+        files = [self.workspace.disk, vm.KEY, vm.VM / "seed.img", vm.VM / "OVMF_VARS.fd"]
+        before = [vm.digest(path) for path in files]
+        with patch.object(self.workspace, "pid", return_value=123), \
+             patch.object(vm, "run", side_effect=AssertionError("unexpected host command")), \
+             patch.object(self.workspace, "wait_for_ssh") as wait, \
+             patch.object(self.workspace, "configure") as configure, \
+             patch.object(self.workspace, "upload"), patch.object(self.workspace, "ssh") as ssh:
+            self.workspace.setup()
+        wait.assert_called_once()
+        configure.assert_called_once()
+        ssh.assert_called_once_with("bash /root/ebuild-dev-setup.sh")
+        self.assertEqual([vm.digest(path) for path in files], before)
+
+    def test_existing_disk_requires_original_boot_files(self):
+        self.workspace.image()
+        vm.KEY.parent.mkdir()
+        paths = [vm.KEY, vm.VM / "OVMF_VARS.fd", vm.VM / "seed.img"]
+        with patch.object(vm, "run", side_effect=AssertionError("must not regenerate missing files")):
+            with self.assertRaisesRegex(RuntimeError, "private key missing"):
+                self.workspace.key()
+            for path in paths:
+                path.touch()
+            for path in paths:
+                with self.subTest(path=path):
+                    path.unlink()
+                    with self.assertRaisesRegex(RuntimeError, path.name):
+                        self.workspace.setup()
+                    self.assertFalse(path.exists())
+                    path.touch()
+
+    def test_start_checks_configured_mounts_and_reports_how_to_repair(self):
+        self.workspace.image()
+        vm.KEY.parent.mkdir()
+        vm.KEY.touch()
+        (vm.VM / "seed.img").touch()
+        repo = self.root / "science checkout"
+        (repo / "profiles").mkdir(parents=True)
+        (repo / "profiles/repo_name").write_text("science\n")
+        self.workspace.repos["science"] = {"resolved": repo}
+        self.workspace.config["ssh_port"] = 2222
+        with patch.object(self.workspace, "pid", return_value=123), \
+             patch.object(self.workspace, "wait_for_ssh"), patch.object(self.workspace, "ssh") as ssh:
+            self.workspace.start()
+        script = ssh.call_args.args[0].replace("/etc/portage/.ebuild-dev-configured", str(vm.KEY))
+        result = subprocess.run(["bash", "-c", 'mountpoint() { [[ $2 == /var/db/repos/.git/modules ]]; }; ' + script],
+                                text=True, capture_output=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("/var/db/repos/science checkout", result.stderr)
+        self.assertIn("gentoo-vm configure", result.stderr)
+
     def test_corrupt_download_is_rejected_before_creating_disk(self):
         partial = self.base.with_suffix(".qcow2.part")
         partial.write_bytes(b"x" * self.lock["size"])
