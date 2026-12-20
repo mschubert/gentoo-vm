@@ -112,8 +112,6 @@ configure_git() {
         fi
         ensure_tracking_branch "$target"
     done < "$src/ebuild-dev-repositories"
-    git config --global --fixed-value --get-all include.path "$src/ebuild-dev.gitconfig" >/dev/null ||
-        git config --global --add include.path "$src/ebuild-dev.gitconfig"
 }
 
 configure_portage() {

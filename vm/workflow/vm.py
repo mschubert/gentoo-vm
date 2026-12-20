@@ -15,7 +15,6 @@ import shutil
 import signal
 import subprocess
 import sys
-import tempfile
 import threading
 import time
 
@@ -334,6 +333,10 @@ class Workspace:
             arguments = [str(self.guest_path(Path(cwd) / arg) or arg) if arg.endswith(".ebuild") else arg
                          for arg in arguments]
         remote = shlex.join(arguments if command == "exec" else [command, *arguments])
+        if command == "pkgdev":
+            environment = self.git_environment(cwd or ROOT)
+            if environment:
+                remote = shlex.join(["env", *environment]) + " " + remote
         if command in ("emerge", "ebuild"):
             variables = ("FEATURES", "USE", "MAKEOPTS", "OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS",
                          "NUMEXPR_NUM_THREADS", "NUMBA_NUM_THREADS")
@@ -345,13 +348,14 @@ class Workspace:
             remote = f"cd -- {shlex.quote(str(directory))} && exec {remote}"
         run(args + [remote])
 
-    def configure_git(self):
-        # Copy identity/signing settings only; retain guest safe.directory entries
-        # and avoid sharing host credential helpers, includes or private keys.
-        settings = {}
-        for key in ("user.name", "user.email", "user.signingkey", "gpg.format",
-                    "commit.gpgsign", "tag.gpgsign"):
-            result = subprocess.run(["git", "config", "--get", key], capture_output=True, text=True)
+    def git_environment(self, directory):
+        # Command-scope Git settings also reach the git subprocesses of pkgdev.
+        # Defaults prevent stale guest settings from changing host signing policy.
+        settings = {"user.name": "", "user.email": "", "user.signingkey": "",
+                    "gpg.format": "openpgp", "commit.gpgsign": "false", "tag.gpgsign": "false"}
+        for key in settings:
+            result = subprocess.run(["git", "config", "--get", key], cwd=directory,
+                                    capture_output=True, text=True)
             if result.returncode == 1:
                 continue
             result.check_returncode()
@@ -360,21 +364,28 @@ class Workspace:
             key = settings["user.signingkey"]
             if key.startswith("key::"):
                 public_key = key.removeprefix("key::")
+            elif key.startswith(("ssh-", "ecdsa-", "sk-")) and len(key.split()) >= 2:
+                public_key = key
             else:
                 public_path = Path(key).expanduser()
                 if public_path.suffix != ".pub":
                     public_path = Path(str(public_path) + ".pub")
+                if not public_path.is_absolute():
+                    public_path = Path(directory) / public_path
+                if not public_path.is_file():
+                    raise RuntimeError(f"SSH public signing key missing: {public_path}. "
+                                       "Set host user.signingkey to a public key loaded in your SSH agent.")
                 public_key = public_path.read_text()
             fields = public_key.split()
             if len(fields) < 2 or not fields[0].startswith(("ssh-", "ecdsa-", "sk-")):
                 raise RuntimeError("Expected an SSH public signing key")
             settings["user.signingkey"] = "key::" + " ".join(fields[:2])
-        with tempfile.TemporaryDirectory() as directory:
-            config = Path(directory) / "gitconfig"
-            config.touch()
-            for key, value in settings.items():
-                run(["git", "config", "--file", config, key, value])
-            self.upload(config.read_bytes(), "/root/ebuild-dev.gitconfig")
+        environment = [f"GIT_CONFIG_COUNT={len(settings)}"]
+        for index, (key, value) in enumerate(settings.items()):
+            environment.extend((f"GIT_CONFIG_KEY_{index}={key}", f"GIT_CONFIG_VALUE_{index}={value}"))
+        return environment
+
+    def configure_git(self):
         self.ssh("bash /root/ebuild-dev-configure.sh --git")
 
     def repository_configuration(self):

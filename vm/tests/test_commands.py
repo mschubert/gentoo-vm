@@ -21,6 +21,9 @@ class GuestCommand(unittest.TestCase):
         environment = patch.dict(os.environ, clear=True)
         environment.start()
         self.addCleanup(environment.stop)
+        forwarding = patch.object(self.workspace, "git_environment", return_value=[])
+        forwarding.start()
+        self.addCleanup(forwarding.stop)
 
     def test_guest_commands_and_status_bypass_management_lock(self):
         self.workspace.repos = {}

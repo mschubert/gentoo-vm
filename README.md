@@ -91,16 +91,17 @@ submodules to a `gentoo-vm` tracking branch at the same commit and preserves
 existing branches. Portage skips Git commit signature verification when
 syncing the shared Gentoo checkout.
 
-For SSH commit signing, load the matching key into your host agent. Only the
-`pkgdev` wrapper forwards the agent. The guest can request signatures during
-that session. The private signing key stays on the host.
+`pkgdev` forwards the host's effective Git name, email and signing settings on
+each invocation, including repository-specific overrides. For SSH signing,
+load the matching key into your host agent. The wrapper passes only the public
+key and forwards the agent for that session. Private keys stay on the host.
 
 ## Configuration changes
 
 | Changed | How to apply |
 | --- | --- |
 | [Development package set](vm/portage/sets/ebuild-dev) | Run `gentoo-vm configure`, then update `@world`. Removing an atom leaves installed packages in place. |
-| [Build settings](vm/portage/make.conf), [profile masks](vm/portage/profile/use.mask), [Python interpreter order](vm/python-exec/python-exec.conf) or host Git identity and signing settings | Run `gentoo-vm configure`. |
+| [Build settings](vm/portage/make.conf), [profile masks](vm/portage/profile/use.mask) or [Python interpreter order](vm/python-exec/python-exec.conf) | Run `gentoo-vm configure`. |
 | CPU, memory, SSH port or firmware code | Stop and start the VM. |
 | Repository exports | Stop and start the VM, then run `gentoo-vm configure`. |
 | Disk size or firmware variables template | These apply only to new disks. |
