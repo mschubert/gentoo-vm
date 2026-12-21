@@ -8,5 +8,6 @@ dev-vcs/git
 net-misc/openssh
 sys-apps/util-linux
 app-admin/eselect
+app-portage/gentoolkit
 dev-util/pkgdev
 dev-util/pkgcheck

@@ -99,6 +99,20 @@ install_settings() {
     install -Dm644 "$src/portage/sets/ebuild-dev" "$etc/portage/sets/ebuild-dev"
 }
 
+install_maintenance() {
+    local src=$1 etc=$2
+    # Skip cache cleanup if a missing checkout would make its downloads look obsolete
+    local unit="$etc/systemd/system/ebuild-dev-clean.service" name target
+    install -Dm644 "$src/workflow/ebuild-dev-clean.service" "$unit"
+    mkdir -p "$unit.d"
+    {
+        echo '[Unit]'
+        while IFS=$'\t' read -r name target; do
+            printf 'ConditionPathIsMountPoint=%s\n' "${target//%/%%}"
+        done < "$src/repositories"
+    } > "$unit.d/repositories.conf"
+}
+
 configure_git() {
     local repositories=$1 name target
     if ! command -v git >/dev/null; then
@@ -154,6 +168,8 @@ main() {
         install_packages
     fi
     configure_git repositories
+    install_maintenance . /etc
+    systemctl enable ebuild-dev-clean.service
     systemctl enable --now fstrim.timer
 }
 

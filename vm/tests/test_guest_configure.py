@@ -31,13 +31,25 @@ class Settings(unittest.TestCase):
             configure_portage() { echo portage; }
             install_packages() { echo packages; }
             configure_git() { echo git; }
+            install_maintenance() { echo maintenance; }
             systemctl() { echo "$*"; }
             main configure test-profile
             main setup test-profile
         """
         result = subprocess.run(["bash", "-c", script], cwd=self.src, text=True, capture_output=True, check=True)
-        enable = "enable --now fstrim.timer"
-        self.assertEqual(result.stdout.splitlines(), ["portage", "git", enable, "portage", "packages", "git", enable])
+        enable = ["maintenance", "enable ebuild-dev-clean.service", "enable --now fstrim.timer"]
+        self.assertEqual(result.stdout.splitlines(), ["portage", "git", *enable, "portage", "packages", "git", *enable])
+
+    def test_weekly_cleanup_requires_all_exported_repositories(self):
+        (self.src / "repositories").write_text("gentoo\t/var/db/repos/gentoo\nscience\t/var/db/repos/sci checkout\n")
+        subprocess.run(["bash", "-c", 'source "$1"; install_maintenance "$2" "$3"',
+                        "maintenance-test", SCRIPT, self.src, self.etc], check=True)
+        unit = self.etc / "systemd/system/ebuild-dev-clean.service"
+        self.assertEqual(unit.read_bytes(), (vm.VM / "workflow" / unit.name).read_bytes())
+        conditions = unit.parent / (unit.name + ".d/repositories.conf")
+        self.assertEqual(conditions.read_text().splitlines(), [
+            "[Unit]", "ConditionPathIsMountPoint=/var/db/repos/gentoo",
+            "ConditionPathIsMountPoint=/var/db/repos/sci checkout"])
 
     def test_mounts_reload_complete_fstab_before_mounting_without_git(self):
         fstab = self.etc / "fstab"

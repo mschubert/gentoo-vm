@@ -1,0 +1,13 @@
+[Unit]
+Description=Clean obsolete Portage downloads before TRIM
+Before=fstrim.service
+
+[Service]
+Type=oneshot
+Nice=10
+TimeoutStartSec=30min
+ExecStart=-/usr/bin/eclean-pkg --time-limit=2w
+ExecStart=/usr/bin/eclean-dist --time-limit=2w --skip-vcs
+
+[Install]
+WantedBy=fstrim.service

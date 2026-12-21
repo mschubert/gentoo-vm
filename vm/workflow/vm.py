@@ -403,6 +403,7 @@ class Workspace:
             (Path(tmp) / "repos.conf").write_text(self.repository_configuration())
             (Path(tmp) / "repositories").write_text(mounts)
             archive = run(["tar", "-cf", "-", "-C", VM, "workflow/guest-configure.sh",
+                           "workflow/ebuild-dev-clean.service",
                            "portage/make.conf", "portage/profile/use.mask", "portage/sets/ebuild-dev",
                            "python-exec/python-exec.conf", "-C", tmp, "repos.conf", "repositories"],
                           stdout=subprocess.PIPE)
