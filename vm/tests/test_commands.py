@@ -26,13 +26,16 @@ class GuestCommand(unittest.TestCase):
     def test_guest_commands_and_status_bypass_management_lock(self):
         with patch.object(vm, "Workspace", return_value=self.workspace), \
              patch.object(vm.os, "chdir"), patch.object(vm.fcntl, "flock") as lock, \
+             patch.object(self.workspace, "pid") as pid, patch.object(self.workspace, "start") as start, \
              patch.object(self.workspace, "ssh_config") as write_config, \
-             patch.object(self.workspace, "status") as status, patch.object(vm, "run") as run:
+             patch.object(self.workspace, "status") as status, patch.object(vm.os, "execvp") as execute:
             with patch.object(vm.sys, "argv", ["gentoo-vm", "exec", "emerge", "--help"]):
                 vm.main()
             with patch.object(vm.sys, "argv", ["gentoo-vm", "status"]):
                 vm.main()
-            run.assert_called_once()
+            execute.assert_called_once()
+            pid.assert_not_called()
+            start.assert_not_called()
             status.assert_called_once()
             write_config.assert_not_called()
             lock.assert_not_called()
@@ -50,18 +53,6 @@ class GuestCommand(unittest.TestCase):
             vm.main()
             start.assert_called_once()
 
-    def test_ssh_failure_is_propagated_without_inspecting_or_starting_vm(self):
-        failure = subprocess.CalledProcessError(255, ["ssh"])
-        with patch.object(self.workspace, "pid", side_effect=AssertionError("must not inspect host processes")), \
-             patch.object(self.workspace, "start") as start, \
-             patch.object(self.workspace, "ssh_config"), \
-             patch.object(self.workspace, "ssh_args", return_value=["ssh", "gentoo-dev"]), \
-             patch.object(vm, "run", side_effect=failure):
-            with self.assertRaises(subprocess.CalledProcessError) as error:
-                self.workspace.guest_command(["emerge", "--pretend", "dev-lang/python"], ROOT)
-            self.assertEqual(error.exception.returncode, 255)
-            start.assert_not_called()
-
     def test_invalid_commands_are_rejected(self):
         for args in (["exec"], ["exec", "--git"], ["exec", "--map-ebuilds", "--"],
                      ["ebuild", "--help"], ["stop", "--foo"], ["start", "--git"]):
@@ -73,12 +64,12 @@ class GuestCommand(unittest.TestCase):
                 workspace.assert_not_called()
 
     def test_exec_preserves_tty_without_implicit_git_forwarding(self):
-        with patch.object(vm, "run") as run, patch.object(self.workspace, "git_environment") as git, \
+        with patch.object(vm.os, "execvp") as execute, patch.object(self.workspace, "git_environment") as git, \
              patch.object(vm.sys.stdin, "isatty", return_value=True), \
              patch.object(vm.sys.stdout, "isatty", return_value=True):
             self.workspace.guest_command(["pkgdev", "commit"], ROOT)
             git.assert_not_called()
-            self.assertEqual(run.call_args.args[0],
+            self.assertEqual(execute.call_args.args[1],
                              ["ssh", "-t", "-F", str(vm.VM / "ssh/config"), "gentoo-dev", "pkgdev commit"])
 
     def test_repository_directory_and_optional_ebuild_mapping(self):
@@ -98,12 +89,12 @@ class GuestCommand(unittest.TestCase):
                 (["cat", str(ebuild)], cwd, True, ["cat", mapped]),
                 (["ebuild", str(ebuild.relative_to(root)), "test"], root, True, ["ebuild", mapped, "test"]),
             ]
-            with patch.object(vm, "ROOT", root), patch.object(vm, "run") as run:
+            with patch.object(vm, "ROOT", root), patch.object(vm.os, "execvp") as execute:
                 for argv, invocation, translate, expected in cases:
                     with self.subTest(argv=argv):
                         self.workspace.guest_command(argv, invocation, map_ebuilds=translate)
                         prefix = ["cd", "--", guest, "&&", "exec"] if invocation == cwd else []
-                        self.assertEqual(shlex.split(run.call_args.args[0][-1]), prefix + expected)
+                        self.assertEqual(shlex.split(execute.call_args.args[1][-1]), prefix + expected)
 
 
 class WrapperCommands(unittest.TestCase):
@@ -128,6 +119,7 @@ class WrapperCommands(unittest.TestCase):
                                             cwd=directory, env=environment, stdin=subprocess.DEVNULL,
                                             capture_output=True, text=True)
                     self.assertEqual(result.returncode, 42, result.stderr)
+                    self.assertEqual(result.stderr, "")
                     *options, remote, _ = result.stdout.split("\0")
                     self.assertEqual("-A" in options, name == "pkgdev")
                     argv = shlex.split(remote)

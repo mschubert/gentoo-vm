@@ -335,7 +335,7 @@ class Workspace:
         remote = shlex.join(["env", *environment, *argv] if environment else argv)
         if (directory := self.guest_path(cwd)) is not None:
             remote = f"cd -- {shlex.quote(str(directory))} && exec {remote}"
-        run(args + [remote])
+        os.execvp(args[0], [*args, remote])
 
     def git_environment(self, directory):
         # Command-scope Git settings also reach child processes

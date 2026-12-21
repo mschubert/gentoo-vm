@@ -35,10 +35,10 @@ class GitForwarding(unittest.TestCase):
         self.git("config", "--local" if local else "--global", key, value)
 
     def forwarded(self):
-        with patch.object(vm, "run") as run:
+        with patch.object(vm.os, "execvp") as execute:
             self.workspace.guest_command(["pkgdev", "commit"], self.host, git=True)
-        run.assert_called_once()
-        command = run.call_args.args[0]
+        execute.assert_called_once()
+        command = execute.call_args.args[1]
         self.assertIn("-A", command[:-1])
         remote = shlex.split(command[-1])
         self.assertEqual(remote[0], "env")
@@ -91,10 +91,10 @@ class GitForwarding(unittest.TestCase):
     def test_missing_public_key_fails_before_ssh(self):
         self.config("gpg.format", "ssh")
         self.config("user.signingkey", "missing-key")
-        with patch.object(vm, "run") as run:
+        with patch.object(vm.os, "execvp") as execute:
             with self.assertRaisesRegex(RuntimeError, "SSH public signing key missing"):
                 self.workspace.guest_command(["pkgdev", "commit"], self.host, git=True)
-        run.assert_not_called()
+        execute.assert_not_called()
 
 
 if __name__ == "__main__":
