@@ -144,7 +144,6 @@ install_packages() {
     python3 --version
     # TRIM only the guest root filesystem, never the shared host repositories.
     fstrim -v /
-    systemctl enable --now fstrim.timer
 }
 
 main() {
@@ -155,6 +154,7 @@ main() {
         install_packages
     fi
     configure_git repositories
+    systemctl enable --now fstrim.timer
 }
 
 if [[ ${BASH_SOURCE[0]} == "$0" ]]; then

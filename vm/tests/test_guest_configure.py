@@ -31,11 +31,13 @@ class Settings(unittest.TestCase):
             configure_portage() { echo portage; }
             install_packages() { echo packages; }
             configure_git() { echo git; }
+            systemctl() { echo "$*"; }
             main configure test-profile
             main setup test-profile
         """
         result = subprocess.run(["bash", "-c", script], cwd=self.src, text=True, capture_output=True, check=True)
-        self.assertEqual(result.stdout.splitlines(), ["portage", "git", "portage", "packages", "git"])
+        enable = "enable --now fstrim.timer"
+        self.assertEqual(result.stdout.splitlines(), ["portage", "git", enable, "portage", "packages", "git", enable])
 
     def test_mounts_reload_complete_fstab_before_mounting_without_git(self):
         fstab = self.etc / "fstab"

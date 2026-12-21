@@ -114,8 +114,10 @@ profile. Valid profile links are preserved.
 
 ## Maintenance and recovery
 
-- **Disk space.** Check allocated space with `du -h vm/gentoo.qcow2`. The guest
-  trims weekly. `gentoo-vm trim` starts the VM if needed. For an optional sparse
+- **Disk space.** Both `setup` and `configure` enable the guest's weekly
+  `fstrim.timer`. Check allocated host space with `du -h vm/gentoo.qcow2`.
+  `gentoo-vm trim` starts the VM if needed and trims the root filesystem immediately.
+  For an optional sparse
   rewrite, stop the VM and run `gentoo-vm compact` with spare host disk space.
 - **Startup.** Check `vm/state/console.log`. If a mount is missing, the VM stays
   running so you can run `gentoo-vm configure`. For a guest stuck in firmware,
