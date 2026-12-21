@@ -25,7 +25,7 @@ VM = ROOT / "vm"
 STATE = VM / "state"
 KEY = VM / "ssh/id_ed25519"
 AUTOBUILDS = "https://distfiles.gentoo.org/releases/amd64/autobuilds/"
-GUEST_COMMANDS = ("emerge", "ebuild", "eselect", "pkgdev", "pkgcheck", "exec")
+FORWARDED_ENV = ("FEATURES", "USE", "MAKEOPTS")
 
 
 def run(args, **kwargs):
@@ -323,33 +323,24 @@ class Workspace:
                 return guest_repository(repo) / path.relative_to(repo["resolved"])
         return None
 
-    def guest_command(self, command, arguments, cwd=None):
+    def guest_command(self, argv, cwd, *, git=False, map_ebuilds=False):
         args = self.ssh_args()
-        if command == "pkgdev":
+        environment = [f"{name}={os.environ[name]}" for name in FORWARDED_ENV if name in os.environ]
+        if git:
             args.insert(1, "-A")
+            environment.extend(self.git_environment(cwd))
         if sys.stdin.isatty() and sys.stdout.isatty():
             args.insert(1, "-t")
-        if command == "ebuild" and cwd is not None:
-            arguments = [str(self.guest_path(Path(cwd) / arg) or arg) if arg.endswith(".ebuild") else arg
-                         for arg in arguments]
-        remote = shlex.join(arguments if command == "exec" else [command, *arguments])
-        if command == "pkgdev":
-            environment = self.git_environment(cwd or ROOT)
-            if environment:
-                remote = shlex.join(["env", *environment]) + " " + remote
-        if command in ("emerge", "ebuild"):
-            variables = ("FEATURES", "USE", "MAKEOPTS", "OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS",
-                         "NUMEXPR_NUM_THREADS", "NUMBA_NUM_THREADS")
-            environment = [f"{name}={os.environ[name]}" for name in variables
-                           if name in os.environ]
-            if environment:
-                remote = shlex.join(["env", *environment]) + " " + remote
-        if cwd is not None and (directory := self.guest_path(cwd)) is not None:
+        if map_ebuilds:
+            argv = [argv[0]] + [str(self.guest_path(cwd / arg) or arg) if arg.endswith(".ebuild") else arg
+                                for arg in argv[1:]]
+        remote = shlex.join(["env", *environment, *argv] if environment else argv)
+        if (directory := self.guest_path(cwd)) is not None:
             remote = f"cd -- {shlex.quote(str(directory))} && exec {remote}"
         run(args + [remote])
 
     def git_environment(self, directory):
-        # Command-scope Git settings also reach the git subprocesses of pkgdev.
+        # Command-scope Git settings also reach child processes
         # Defaults prevent stale guest settings from changing host signing policy.
         settings = {"user.name": "", "user.email": "", "user.signingkey": "",
                     "gpg.format": "openpgp", "commit.gpgsign": "false", "tag.gpgsign": "false"}
@@ -486,21 +477,26 @@ class Workspace:
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=["setup", "start", "configure", "stop", "trim", "compact", "status", *GUEST_COMMANDS])
-    parser.add_argument("arguments", nargs=argparse.REMAINDER, help="arguments passed to the guest command")
+    parser = argparse.ArgumentParser(prog="gentoo-vm", description=__doc__)
+    actions = parser.add_subparsers(dest="action", required=True)
+    for action in ("setup", "start", "configure", "trim", "compact", "status"):
+        actions.add_parser(action)
+    stop = actions.add_parser("stop", allow_abbrev=False)
+    stop.add_argument("--force", action="store_true", help="terminate QEMU without guest shutdown")
+    execute = actions.add_parser("exec", allow_abbrev=False, help="run a command in the running VM",
+                                 usage="%(prog)s [--git] [--map-ebuilds] COMMAND [ARGS ...]")
+    execute.add_argument("--git", action="store_true", help="forward Git identity, signing settings and SSH agent")
+    execute.add_argument("--map-ebuilds", action="store_true", help="translate host .ebuild paths to guest paths")
+    execute.add_argument("argv", nargs=argparse.REMAINDER, metavar="COMMAND", help="guest command and arguments")
     args = parser.parse_args()
-    if args.action == "exec" and not args.arguments:
-        parser.error("exec requires a guest command")
-    if args.action == "stop" and args.arguments not in ([], ["--force"]):
-        parser.error("stop accepts only --force")
-    if args.action not in (*GUEST_COMMANDS, "stop") and args.arguments:
-        parser.error(f"{args.action} does not accept additional arguments")
-    invocation_directory = Path.cwd()
+    if args.action == "exec":
+        if args.argv[:1] == ["--"]:
+            args.argv = args.argv[1:]
+        if not args.argv:
+            execute.error("exec requires a guest command")
+        return Workspace().guest_command(args.argv, Path.cwd(), git=args.git, map_ebuilds=args.map_ebuilds)
+
     os.chdir(ROOT)
-    if args.action in GUEST_COMMANDS:
-        directory = invocation_directory if args.action in ("ebuild", "pkgdev", "pkgcheck", "exec") else None
-        return Workspace().guest_command(args.action, args.arguments, cwd=directory)
     if args.action == "status":
         return Workspace().status()
 
@@ -510,7 +506,7 @@ def main():
         fcntl.flock(handle, fcntl.LOCK_EX)
         workspace = Workspace()
         if args.action == "stop":
-            workspace.stop(force=args.arguments == ["--force"])
+            workspace.stop(force=args.force)
         else:
             getattr(workspace, args.action)()
 

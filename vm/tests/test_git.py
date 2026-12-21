@@ -36,13 +36,13 @@ class GitForwarding(unittest.TestCase):
 
     def forwarded(self):
         with patch.object(vm, "run") as run, patch.object(self.workspace, "upload") as upload:
-            self.workspace.guest_command("pkgdev", ["--help"], cwd=self.host)
+            self.workspace.guest_command(["pkgdev", "commit"], self.host, git=True)
         upload.assert_not_called()
         command = run.call_args.args[0]
         self.assertIn("-A", command[:-1])
         remote = shlex.split(command[-1])
         self.assertEqual(remote[0], "env")
-        self.assertEqual(remote[-2:], ["pkgdev", "--help"])
+        self.assertEqual(remote[-2:], ["pkgdev", "commit"])
         return dict(assignment.split("=", 1) for assignment in remote[1:-2])
 
     def effective(self, environment):
@@ -93,7 +93,7 @@ class GitForwarding(unittest.TestCase):
         self.config("user.signingkey", "missing-key")
         with patch.object(vm, "run") as run:
             with self.assertRaisesRegex(RuntimeError, "SSH public signing key missing"):
-                self.workspace.guest_command("pkgdev", ["commit"], cwd=self.host)
+                self.workspace.guest_command(["pkgdev", "commit"], self.host, git=True)
         run.assert_not_called()
 
 

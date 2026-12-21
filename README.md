@@ -48,14 +48,15 @@ MAKEOPTS=-j4 ebuild package-1.ebuild clean test
 pkgcheck scan .
 ```
 
-Inside a shared checkout, `ebuild`, `pkgcheck`, `pkgdev` and `gentoo-vm exec`
-use the corresponding guest directory under `/var/db/repos/`. Only `ebuild`
-translates host ebuild paths.
-`ebuild` and `emerge` forward `USE`, `FEATURES`, `MAKEOPTS` and the numerical
-thread variables listed in [make.conf](vm/portage/make.conf).
+All wrappers call `gentoo-vm exec [OPTIONS] COMMAND [ARGS...]`. Inside a shared
+checkout, commands run in the corresponding guest directory under `/var/db/repos/`.
+Every invocation forwards `USE`, `FEATURES` and `MAKEOPTS` when set on the host.
+Numerical thread limits come from the guest's [make.conf](vm/portage/make.conf).
 
-Use `exec` for other commands. Arguments pass through literally. Use
-`gentoo-vm exec sh -c '...'` for shell expressions.
+Put VM options before the command. The `ebuild` wrapper adds `--map-ebuilds`
+to translate host `.ebuild` paths. The `pkgdev` wrapper adds `--git` for signing.
+Other arguments pass through literally. Use `gentoo-vm exec sh -c '...'` for
+shell expressions.
 
 ```sh
 gentoo-vm exec cat /var/lib/portage/world       # selected packages
@@ -91,10 +92,11 @@ submodules to a `gentoo-vm` tracking branch at the same commit and preserves
 existing branches. Portage skips Git commit signature verification when
 syncing the shared Gentoo checkout.
 
-`pkgdev` forwards the host's effective Git name, email and signing settings on
-each invocation, including repository-specific overrides. For SSH signing,
-load the matching key into your host agent. The wrapper passes only the public
-key and forwards the agent for that session. Private keys stay on the host.
+`gentoo-vm exec --git` forwards the host's effective Git name, email and signing
+settings, including repository-specific overrides, and enables SSH agent
+forwarding for that session. For `pkgdev commit` with SSH signing, load the
+matching key into your host agent. Only the public signing key is passed to
+Git. Private keys stay on the host.
 
 ## Configuration changes
 
