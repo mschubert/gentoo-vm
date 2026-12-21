@@ -36,7 +36,7 @@ class NativeSync(unittest.TestCase):
         self.checkout = self.host / "sci"
         self.git("-C", self.checkout, "checkout", "--detach")
         self.workspace = vm.Workspace.__new__(vm.Workspace)
-        self.workspace.repos = {"science": {"resolved": self.checkout}}
+        self.workspace.repos = {"science": self.checkout}
         with patch.object(vm, "ROOT", self.host):
             text = self.workspace.repository_configuration()
         self.configuration = configparser.ConfigParser(interpolation=None)

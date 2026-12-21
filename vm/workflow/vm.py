@@ -81,11 +81,10 @@ def _base_image():
     return base
 
 
-def guest_repository(repo):
+def guest_repo_path(path):
     # Mirror paths so submodule gitdir/core.worktree references resolve in both
     # the host and guest, including Portage's science repo in the sci directory.
-    relative = repo["resolved"].relative_to(ROOT)
-    return Path("/var/db/repos") / relative
+    return Path("/var/db/repos") / path.relative_to(ROOT)
 
 
 @contextmanager
@@ -142,13 +141,14 @@ class Workspace:
     def __init__(self):
         self.config = yaml.safe_load((VM / "vm-config.yaml").read_text())
         self.disk = (ROOT / self.config["image"]).resolve()
-        self.repos = self.config["repositories"]
-        for name, repo in self.repos.items():
+        self.repos = {}
+        for name, path in self.config["repositories"].items():
             if not re.fullmatch(r"[a-zA-Z0-9_-]+", name):
                 raise ValueError(f"Invalid repository name: {name}")
-            repo["resolved"] = (ROOT / repo["path"]).resolve()
-            if not repo["resolved"].is_relative_to(ROOT):
+            repo = (ROOT / path).resolve()
+            if not repo.is_relative_to(ROOT):
                 raise RuntimeError(f"Repository {name} must be a submodule inside {ROOT}")
+            self.repos[name] = repo
 
     def _prepare_key(self):
         if self.disk.exists() and not KEY.is_file():
@@ -249,7 +249,7 @@ class Workspace:
                 "-drive", f"file={self.escape(self.config['firmware_code'])},if=pflash,format=raw,unit=0,readonly=on",
                 "-drive", f"file={self.escape(VM / 'OVMF_VARS.fd')},if=pflash,format=raw,unit=1"]
         for name, repo in self.repos.items():
-            args += ["-fsdev", f"local,id=repo_{name},path={self.escape(repo['resolved'])},security_model=none",
+            args += ["-fsdev", f"local,id=repo_{name},path={self.escape(repo)},security_model=none",
                      "-device", f"virtio-9p-pci,fsdev=repo_{name},mount_tag=repo_{name}"]
         if self.repos:
             args += ["-fsdev", f"local,id=git_metadata,path={self.escape(ROOT / '.git/modules')},security_model=none",
@@ -268,11 +268,11 @@ class Workspace:
             if not path.is_file():
                 raise RuntimeError(f"Missing {path}; restore it from your VM backup")
         for name, repo in self.repos.items():
-            repo_name = repo["resolved"] / "profiles/repo_name"
+            repo_name = repo / "profiles/repo_name"
             if not repo_name.is_file():
                 raise RuntimeError(f"Missing checkout {name}; run git submodule update --init --recursive")
             if repo_name.read_text().strip() != name:
-                raise RuntimeError(f"Wrong repository at {repo['resolved']}; expected {name}")
+                raise RuntimeError(f"Wrong repository at {repo}; expected {name}")
         self.ssh_config()
         if not running:
             (STATE / "qemu.pid").unlink(missing_ok=True)
@@ -280,7 +280,7 @@ class Workspace:
         with console_output(from_start=not running):
             self.wait_for_ssh()
         if check_mounts and self.repos:
-            paths = ["/var/db/repos/.git/modules", *(guest_repository(repo) for repo in self.repos.values())]
+            paths = ["/var/db/repos/.git/modules", *(guest_repo_path(repo) for repo in self.repos.values())]
             self.ssh("if test -f /etc/portage/.ebuild-dev-configured; then "
                      f"for path in {shlex.join(map(str, paths))}; do "
                      'mountpoint -q "$path" || { echo "Missing mount $path; run gentoo-vm configure" >&2; exit 1; }; '
@@ -316,9 +316,8 @@ class Workspace:
 
     def guest_path(self, path):
         path = Path(path).resolve()
-        for repo in self.repos.values():
-            if path.is_relative_to(repo["resolved"]):
-                return guest_repository(repo) / path.relative_to(repo["resolved"])
+        if any(path.is_relative_to(repo) for repo in self.repos.values()):
+            return guest_repo_path(path)
         return None
 
     def guest_command(self, argv, cwd, *, git=False, map_ebuilds=False):
@@ -384,10 +383,10 @@ class Workspace:
         git_env = ("GIT_CONFIG_COUNT=2 GIT_CONFIG_KEY_0=merge.ff GIT_CONFIG_VALUE_0=only "
                    "GIT_CONFIG_KEY_1=url.https://github.com/.insteadOf GIT_CONFIG_VALUE_1=git@github.com:")
         for name, repo in self.repos.items():
-            relative = repo["resolved"].relative_to(ROOT).as_posix()
+            relative = repo.relative_to(ROOT).as_posix()
             if relative not in urls:
                 raise RuntimeError(f"Repository {name} is not registered in .gitmodules")
-            result += (f"[{name}]\nlocation = {guest_repository(repo)}\n"
+            result += (f"[{name}]\nlocation = {guest_repo_path(repo)}\n"
                        f"sync-type = git\nsync-uri = {urls[relative]}\nauto-sync = yes\n"
                        "sync-user = root\nvolatile = yes\nsync-depth = 0\n"
                        f"sync-git-env = {git_env}\npriority = {0 if name == 'gentoo' else 50}\n")
@@ -399,7 +398,7 @@ class Workspace:
         return result
 
     def configure(self, *, setup=False):
-        mounts = "".join(f"{name}\t{guest_repository(repo)}\n" for name, repo in self.repos.items())
+        mounts = "".join(f"{name}\t{guest_repo_path(repo)}\n" for name, repo in self.repos.items())
         with tempfile.TemporaryDirectory() as tmp:
             (Path(tmp) / "repos.conf").write_text(self.repository_configuration())
             (Path(tmp) / "repositories").write_text(mounts)

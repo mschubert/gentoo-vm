@@ -160,7 +160,7 @@ class DiskSafety(unittest.TestCase):
         repo = self.root / "science checkout"
         (repo / "profiles").mkdir(parents=True)
         (repo / "profiles/repo_name").write_text("science\n")
-        self.workspace.repos["science"] = {"resolved": repo}
+        self.workspace.repos["science"] = repo
         self.workspace.config["ssh_port"] = 2222
         with patch.object(self.workspace, "pid", return_value=123), \
              patch.object(self.workspace, "wait_for_ssh"), patch.object(self.workspace, "ssh") as ssh:

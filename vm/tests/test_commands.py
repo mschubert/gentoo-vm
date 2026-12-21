@@ -78,7 +78,7 @@ class GuestCommand(unittest.TestCase):
             repo = root / "sci"
             cwd = repo / "sci-biology" / "package with 'quotes'"
             cwd.mkdir(parents=True)
-            self.workspace.repos = {"science": {"resolved": repo}}
+            self.workspace.repos = {"science": repo}
             guest = "/var/db/repos/sci/sci-biology/package with 'quotes'"
             ebuild = cwd / "package-1.ebuild"
             mapped = guest + "/" + ebuild.name
