@@ -15,6 +15,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 
@@ -313,9 +314,6 @@ class Workspace:
     def ssh(self, command, **kwargs):
         return run(self.ssh_args() + [command], **kwargs)
 
-    def upload(self, source, target):
-        self.ssh("cat > " + shlex.quote(target), input=source)
-
     def guest_path(self, path):
         path = Path(path).resolve()
         for repo in self.repos.values():
@@ -376,9 +374,6 @@ class Workspace:
             environment.extend((f"GIT_CONFIG_KEY_{index}={key}", f"GIT_CONFIG_VALUE_{index}={value}"))
         return environment
 
-    def configure_git(self):
-        self.ssh("bash /root/ebuild-dev-configure.sh --git")
-
     def repository_configuration(self):
         modules = configparser.ConfigParser(interpolation=None)
         modules.read(ROOT / ".gitmodules")
@@ -403,22 +398,25 @@ class Workspace:
             result += "\n"
         return result
 
-    def _configure_portage(self):
-        self.ssh("cloud-init status --wait")
-        repos_conf = self.repository_configuration()
-        self.upload(repos_conf.encode(), "/root/ebuild-dev-repos.conf")
+    def configure(self, *, setup=False):
         mounts = "".join(f"{name}\t{guest_repository(repo)}\n" for name, repo in self.repos.items())
-        self.upload(mounts.encode(), "/root/ebuild-dev-repositories")
-        self.upload((VM / "portage/sets/ebuild-dev").read_bytes(), "/root/ebuild-dev")
-        for path in ("portage/make.conf", "portage/profile/use.mask", "python-exec/python-exec.conf"):
-            self.upload((VM / path).read_bytes(), f"/root/ebuild-dev-{Path(path).name}")
-        self.upload((VM / "workflow/guest-configure.sh").read_bytes(), "/root/ebuild-dev-configure.sh")
-        profile = self.config["profile"]
-        self.ssh("bash /root/ebuild-dev-configure.sh " + shlex.quote(profile))
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "repos.conf").write_text(self.repository_configuration())
+            (Path(tmp) / "repositories").write_text(mounts)
+            archive = run(["tar", "-cf", "-", "-C", VM, "workflow/guest-configure.sh",
+                           "portage/make.conf", "portage/profile/use.mask", "portage/sets/ebuild-dev",
+                           "python-exec/python-exec.conf", "-C", tmp, "repos.conf", "repositories"],
+                          stdout=subprocess.PIPE)
 
-    def configure(self):
-        self._configure_portage()
-        self.configure_git()
+        mode = "setup" if setup else "configure"
+        command = shlex.join(["bash", "workflow/guest-configure.sh", mode, self.config["profile"]])
+        self.ssh("""set -e
+cloud-init status --wait </dev/null
+dir=$(mktemp -d)
+trap 'rm -rf -- "$dir"' EXIT
+cd "$dir"
+tar --no-same-owner -xf -
+""" + command, input=archive.stdout)
 
     def setup(self):
         if not self.disk.exists():
@@ -429,11 +427,7 @@ class Workspace:
             self._create_seed()
             self._create_disk(base)
         self.start(check_mounts=False)
-        # A fresh cloud image may lack Git until emerge installs @ebuild-dev.
-        self._configure_portage()
-        self.upload((VM / "workflow/guest-setup.sh").read_bytes(), "/root/ebuild-dev-setup.sh")
-        self.ssh("bash /root/ebuild-dev-setup.sh")
-        self.configure_git()
+        self.configure(setup=True)
 
     def stop(self, force=False):
         pid = self.pid()

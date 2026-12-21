@@ -83,9 +83,10 @@ class NativeSync(unittest.TestCase):
 
     def test_git_phase_sets_trust_and_tracking_without_copying_identity(self):
         env = dict(self.env, GIT_CONFIG_GLOBAL=str(self.root / "gitconfig"))
-        (self.root / "ebuild-dev-repositories").write_text(f"science\t{self.checkout}\n")
+        repositories = self.root / "repositories"
+        repositories.write_text(f"science\t{self.checkout}\n")
         subprocess.run(["bash", "-c", 'source "$1"; configure_git "$2"; configure_git "$2"',
-                        "git-test", SCRIPT, self.root], env=env, check=True, capture_output=True)
+                        "git-test", SCRIPT, repositories], env=env, check=True, capture_output=True)
         result = self.git("config", "--global", "--get-all", "safe.directory", env=env)
         self.assertEqual(result.stdout.splitlines(), [str(self.checkout)])
         self.assertEqual(self.git("config", "--global", "--get", "include.path", env=env, check=False).returncode, 1)

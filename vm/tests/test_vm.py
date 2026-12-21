@@ -51,16 +51,11 @@ class DiskSafety(unittest.TestCase):
 
     def test_fresh_setup_downloads_and_prepares_boot_resources(self):
         self.base.unlink()
-        (vm.VM / "workflow").mkdir()
-        (vm.VM / "workflow/guest-setup.sh").touch()
-        phases = []
         with patch.object(self.workspace, "_create_seed") as seed, \
              patch.object(self.workspace, "start") as start, \
-             patch.object(self.workspace, "_configure_portage", side_effect=lambda: phases.append("portage")), \
-             patch.object(self.workspace, "upload"), patch.object(self.workspace, "ssh", side_effect=phases.append), \
-             patch.object(self.workspace, "configure_git", side_effect=lambda: phases.append("git")):
+             patch.object(self.workspace, "configure") as configure:
             self.workspace.setup()
-        self.assertEqual(phases, ["portage", "bash /root/ebuild-dev-setup.sh", "git"])
+        configure.assert_called_once_with(setup=True)
         self.assertEqual(vm.digest(self.base), vm.digest(self.upstream))
         self.assertTrue(vm.KEY.is_file())
         self.assertTrue(vm.KEY.with_suffix(".pub").is_file())
@@ -128,22 +123,16 @@ class DiskSafety(unittest.TestCase):
         vm.KEY.parent.mkdir()
         vm.KEY.write_bytes(b"existing private key")
         (vm.VM / "seed.img").write_bytes(b"existing seed")
-        (vm.VM / "workflow").mkdir()
-        (vm.VM / "workflow/guest-setup.sh").touch()
         self.workspace.config["ssh_port"] = 2222
         files = [self.workspace.disk, vm.KEY, vm.VM / "seed.img", vm.VM / "OVMF_VARS.fd"]
         before = [vm.digest(path) for path in files]
         with patch.object(self.workspace, "pid", return_value=123), \
              patch.object(vm, "run", side_effect=AssertionError("unexpected host command")), \
              patch.object(self.workspace, "wait_for_ssh") as wait, \
-             patch.object(self.workspace, "_configure_portage") as portage, \
-             patch.object(self.workspace, "configure_git") as git, \
-             patch.object(self.workspace, "upload"), patch.object(self.workspace, "ssh") as ssh:
+             patch.object(self.workspace, "configure") as configure:
             self.workspace.setup()
         wait.assert_called_once()
-        portage.assert_called_once()
-        git.assert_called_once()
-        ssh.assert_called_once_with("bash /root/ebuild-dev-setup.sh")
+        configure.assert_called_once_with(setup=True)
         self.assertEqual([vm.digest(path) for path in files], before)
 
     def test_existing_disk_requires_original_boot_files(self):

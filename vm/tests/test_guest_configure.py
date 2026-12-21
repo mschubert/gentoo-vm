@@ -23,16 +23,22 @@ class Settings(unittest.TestCase):
         (self.portage / "profile").mkdir(parents=True)
         self.conf = self.portage / "make.conf"
 
-        def upload(data, target):
-            (self.src / Path(target).name).write_bytes(data)
+        with patch.object(vm.Workspace, "ssh") as ssh:
+            vm.Workspace().configure()
+        ssh.assert_called_once()
+        subprocess.run(["tar", "-xf", "-"], cwd=self.src, input=ssh.call_args.kwargs["input"], check=True)
 
-        workspace = vm.Workspace()
-        with patch.object(workspace, "upload", side_effect=upload), \
-             patch.object(workspace, "ssh") as ssh, patch.object(workspace, "configure_git") as git:
-            workspace.configure()
-        git.assert_called_once()
-        self.assertEqual([call.args[0] for call in ssh.call_args_list], [
-            "cloud-init status --wait", "bash /root/ebuild-dev-configure.sh " + workspace.config["profile"]])
+    def test_setup_installs_packages_before_git_and_configure_skips_install(self):
+        script = """
+            source workflow/guest-configure.sh
+            configure_portage() { echo portage; }
+            install_packages() { echo packages; }
+            configure_git() { echo git; }
+            main configure test-profile
+            main setup test-profile
+        """
+        result = subprocess.run(["bash", "-c", script], cwd=self.src, text=True, capture_output=True, check=True)
+        self.assertEqual(result.stdout.splitlines(), ["portage", "git", "portage", "packages", "git"])
 
     def test_mounts_reload_complete_fstab_before_mounting_without_git(self):
         fstab = self.etc / "fstab"
@@ -40,7 +46,7 @@ class Settings(unittest.TestCase):
                          "repo_local /var/db/repos/local 9p trans=virtio,rw 0 0\n"
                          "repo_old /var/db/repos/old 9p trans=virtio,version=9p2000.L,msize=1048576,rw,nofail 0 0\n"
                          "repo_gentoo /old 9p defaults 0 0\n")
-        repos = self.src / "ebuild-dev-repositories"
+        repos = self.src / "repositories"
         repos.write_text("gentoo\tgentoo\nscience\tsci checkout\n")
         for name, path in [("gentoo", "gentoo"), ("science", "sci checkout")]:
             profiles = self.etc / path / "profiles"
@@ -83,7 +89,7 @@ class Settings(unittest.TestCase):
                              ("python-exec/python-exec.conf", "python-exec/python-exec.conf"),
                              ("portage/sets/ebuild-dev", "portage/sets/ebuild-dev")]:
             self.assertEqual(installed[Path(path)], (vm.VM / source).read_bytes())
-        (self.src / "ebuild-dev-make.conf").write_text("OMP_NUM_THREADS=2\n")
+        (self.src / "portage/make.conf").write_text("OMP_NUM_THREADS=2\n")
         self.install()
         self.assertEqual(fragment.read_text(), "OMP_NUM_THREADS=2\n")
 

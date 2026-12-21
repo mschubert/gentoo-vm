@@ -35,9 +35,9 @@ class GitForwarding(unittest.TestCase):
         self.git("config", "--local" if local else "--global", key, value)
 
     def forwarded(self):
-        with patch.object(vm, "run") as run, patch.object(self.workspace, "upload") as upload:
+        with patch.object(vm, "run") as run:
             self.workspace.guest_command(["pkgdev", "commit"], self.host, git=True)
-        upload.assert_not_called()
+        run.assert_called_once()
         command = run.call_args.args[0]
         self.assertIn("-A", command[:-1])
         remote = shlex.split(command[-1])

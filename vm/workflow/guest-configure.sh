@@ -79,9 +79,9 @@ install_settings() {
     local conf="$etc/portage/make.conf" mask="$etc/portage/profile/use.mask"
     local fragment="$etc/portage/ebuild-dev.conf"
     if [[ -d $conf ]]; then
-        install -m644 "$src/ebuild-dev-make.conf" "$conf/90-ebuild-dev"
+        install -m644 "$src/portage/make.conf" "$conf/90-ebuild-dev"
     else
-        install -Dm644 "$src/ebuild-dev-make.conf" "$fragment"
+        install -Dm644 "$src/portage/make.conf" "$fragment"
         if ! grep -Fxq "source $fragment" "$conf" 2>/dev/null; then
             printf '\nsource %s\n' "$fragment" >> "$conf"
         fi
@@ -94,13 +94,13 @@ install_settings() {
         mkdir "$mask"
         mv -- "$original" "$mask/00-local"
     fi
-    install -Dm644 "$src/ebuild-dev-use.mask" "$mask/90-ebuild-dev"
-    install -Dm644 "$src/ebuild-dev-python-exec.conf" "$etc/python-exec/python-exec.conf"
-    install -Dm644 "$src/ebuild-dev" "$etc/portage/sets/ebuild-dev"
+    install -Dm644 "$src/portage/profile/use.mask" "$mask/90-ebuild-dev"
+    install -Dm644 "$src/python-exec/python-exec.conf" "$etc/python-exec/python-exec.conf"
+    install -Dm644 "$src/portage/sets/ebuild-dev" "$etc/portage/sets/ebuild-dev"
 }
 
 configure_git() {
-    local src=$1 name target
+    local repositories=$1 name target
     if ! command -v git >/dev/null; then
         echo "Git is missing in the guest. Run gentoo-vm setup to install @ebuild-dev." >&2
         return 1
@@ -111,13 +111,13 @@ configure_git() {
             git config --global --add safe.directory "$target"
         fi
         ensure_tracking_branch "$target"
-    done < "$src/ebuild-dev-repositories"
+    done < "$repositories"
 }
 
 configure_portage() {
     modprobe 9pnet_virtio
     mkdir -p /etc/portage /var/db/repos
-    configure_mounts /etc/fstab /root/ebuild-dev-repositories /var/db/repos/.git/modules
+    configure_mounts /etc/fstab repositories /var/db/repos/.git/modules
 
     # Preserve the image's original configuration outside repos.conf.
     if [ ! -f /etc/portage/.ebuild-dev-configured ]; then
@@ -127,17 +127,36 @@ configure_portage() {
         mkdir -p /etc/portage/repos.conf
         touch /etc/portage/.ebuild-dev-configured
     fi
-    install -m 644 /root/ebuild-dev-repos.conf /etc/portage/repos.conf/ebuild-dev.conf
+    install -m 644 repos.conf /etc/portage/repos.conf/ebuild-dev.conf
     ensure_profile /etc/portage/make.profile "/var/db/repos/gentoo/profiles/$1"
-    install_settings /root /etc
+    install_settings . /etc
     test -n "$(portageq envvar ARCH)"
     printf 'Portage profile: %s\n' "$(readlink -f /etc/portage/make.profile)"
 }
 
-if [[ ${BASH_SOURCE[0]} == "$0" ]]; then
-    if [[ $1 == --git ]]; then
-        configure_git /root
-    else
-        configure_portage "$@"
+install_packages() {
+    emerge --select --update --deep --newuse --getbinpkg @ebuild-dev
+    command -v clang
+    command -v llvm-config
+    command -v eselect
+    command -v pkgdev
+    command -v pkgcheck
+    python3 --version
+    # TRIM only the guest root filesystem, never the shared host repositories.
+    fstrim -v /
+    systemctl enable --now fstrim.timer
+}
+
+main() {
+    local mode=$1 profile=$2
+    configure_portage "$profile"
+    # A fresh cloud image may lack Git until emerge installs @ebuild-dev
+    if [[ $mode == setup ]]; then
+        install_packages
     fi
+    configure_git repositories
+}
+
+if [[ ${BASH_SOURCE[0]} == "$0" ]]; then
+    main "$@"
 fi
