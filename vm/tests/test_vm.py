@@ -1,5 +1,4 @@
 """Disk safety tests use tiny real qcow2 files; no VM or network required."""
-import importlib.util
 import os
 from pathlib import Path
 import subprocess
@@ -9,27 +8,19 @@ from unittest.mock import patch
 
 import yaml
 
-SPEC = importlib.util.spec_from_file_location("vm", Path(__file__).resolve().parents[1] / "workflow/vm.py")
-vm = importlib.util.module_from_spec(SPEC)
-SPEC.loader.exec_module(vm)
+from vm.workflow import vm
 
 
 class DiskSafety(unittest.TestCase):
     def setUp(self):
-        self.temp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.temp.cleanup)
-        self.root = Path(self.temp.name)
-        self.state = self.root / "vm/state"
-        self.state.mkdir(parents=True)
-        for name, value in {"ROOT": self.root, "VM": self.root / "vm", "STATE": self.state,
-                            "KEY": self.root / "vm/ssh/id_ed25519"}.items():
-            patcher = patch.object(vm, name, value)
-            patcher.start()
-            self.addCleanup(patcher.stop)
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.enterContext(patch.multiple(vm, ROOT=self.root, VM=self.root / "vm",
+                                         STATE=self.root / "vm/state", KEY=self.root / "vm/ssh/id_ed25519"))
+        vm.STATE.mkdir(parents=True)
         self.vars = self.root / "firmware-vars.fd"
         self.vars.write_bytes(b"test firmware")
         self.config = {"image": "vm/guest.qcow2", "disk_size": "32M", "firmware_vars": str(self.vars), "repositories": {}}
-        (self.root / "vm/vm-config.yaml").write_text(yaml.safe_dump(self.config))
+        (vm.VM / "vm-config.yaml").write_text(yaml.safe_dump(self.config))
         # Exercise curl and qemu-img against a tiny local Gentoo mirror.
         mirror = self.root / "autobuilds"
         self.latest = mirror / "latest-di-amd64-cloudinit.txt"
@@ -104,12 +95,12 @@ class DiskSafety(unittest.TestCase):
     def test_repeated_image_preparation_preserves_disk_and_nvram(self):
         self.workspace._create_disk(self.base)
         original = vm.digest(self.workspace.disk)
-        (self.root / "vm/OVMF_VARS.fd").write_bytes(b"changed by guest")
+        (vm.VM / "OVMF_VARS.fd").write_bytes(b"changed by guest")
         self.workspace.config["disk_size"] = "64M"
         with patch.object(vm, "run", side_effect=AssertionError("must not recreate the disk")):
             self.workspace._create_disk(self.base)
         self.assertEqual(vm.digest(self.workspace.disk), original)
-        self.assertEqual((self.root / "vm/OVMF_VARS.fd").read_bytes(), b"changed by guest")
+        self.assertEqual((vm.VM / "OVMF_VARS.fd").read_bytes(), b"changed by guest")
 
     def test_existing_disk_is_preserved_without_metadata(self):
         self.workspace.disk.write_bytes(b"existing user disk")
@@ -191,8 +182,8 @@ class DiskSafety(unittest.TestCase):
     def test_management_refuses_unverifiable_pid_without_mutation(self):
         self.workspace._create_disk(self.base)
         original = vm.digest(self.workspace.disk)
-        firmware = (self.root / "vm/OVMF_VARS.fd").read_bytes()
-        pidfile = self.state / "qemu.pid"
+        firmware = (vm.VM / "OVMF_VARS.fd").read_bytes()
+        pidfile = vm.STATE / "qemu.pid"
         actions = [self.workspace.start, self.workspace.stop, lambda: self.workspace.stop(force=True),
                    self.workspace.compact, self.workspace.setup]
         for recorded in ("2147483647", "invalid", str(os.getpid())):
@@ -208,7 +199,7 @@ class DiskSafety(unittest.TestCase):
                     ssh.assert_not_called()
                     self.assertEqual(pidfile.read_text(), recorded)
         self.assertEqual(vm.digest(self.workspace.disk), original)
-        self.assertEqual((self.root / "vm/OVMF_VARS.fd").read_bytes(), firmware)
+        self.assertEqual((vm.VM / "OVMF_VARS.fd").read_bytes(), firmware)
 
     def test_compact_preserves_guest_visible_disk_contents(self):
         self.workspace._create_disk(self.base)
@@ -217,7 +208,3 @@ class DiskSafety(unittest.TestCase):
         subprocess.run(["qemu-img", "convert", "-O", "qcow2", self.workspace.disk, snapshot], check=True)
         self.workspace.compact()
         subprocess.run(["qemu-img", "compare", snapshot, self.workspace.disk], check=True, capture_output=True)
-
-
-if __name__ == "__main__":
-    unittest.main()

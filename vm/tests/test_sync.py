@@ -1,6 +1,5 @@
 """Check native Git sync settings and detached submodule handling using local Git."""
 import configparser
-import importlib.util
 import os
 from pathlib import Path
 import shlex
@@ -10,18 +9,14 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-ROOT = Path(__file__).resolve().parents[2]
-SCRIPT = ROOT / "vm/workflow/guest-configure.sh"
-SPEC = importlib.util.spec_from_file_location("vm_sync", ROOT / "vm/workflow/vm.py")
-vm = importlib.util.module_from_spec(SPEC)
-SPEC.loader.exec_module(vm)
+from vm.workflow import vm
+
+SCRIPT = vm.VM / "workflow/guest-configure.sh"
 
 
 class NativeSync(unittest.TestCase):
     def setUp(self):
-        self.temp = tempfile.TemporaryDirectory(prefix="native sync test ")
-        self.addCleanup(self.temp.cleanup)
-        self.root = Path(self.temp.name)
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory(prefix="native sync test ")))
         self.env = dict(os.environ, GIT_CONFIG_GLOBAL="/dev/null", GIT_CONFIG_NOSYSTEM="1", GIT_ALLOW_PROTOCOL="file")
         self.source = self.root / "upstream"
         self.host = self.root / "workspace"
@@ -35,7 +30,7 @@ class NativeSync(unittest.TestCase):
         self.git("-C", self.host, "submodule", "add", self.source, "sci")
         self.checkout = self.host / "sci"
         self.git("-C", self.checkout, "checkout", "--detach")
-        self.workspace = vm.Workspace.__new__(vm.Workspace)
+        self.workspace = vm.Workspace()
         self.workspace.repos = {"science": self.checkout}
         with patch.object(vm, "ROOT", self.host):
             text = self.workspace.repository_configuration()
@@ -115,6 +110,3 @@ class NativeSync(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual(self.git("-C", self.checkout, "rev-parse", "HEAD").stdout, local_head)
         self.assertEqual((self.checkout / "local-commit").read_text(), "keep commit\n")
-
-if __name__ == "__main__":
-    unittest.main()

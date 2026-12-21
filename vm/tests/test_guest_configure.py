@@ -1,24 +1,21 @@
 """Exercise guest configuration on temporary files without root or a VM."""
-import importlib.util
 from pathlib import Path
 import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
 
-SCRIPT = Path(__file__).resolve().parents[1] / "workflow/guest-configure.sh"
-SPEC = importlib.util.spec_from_file_location("vm_configure", SCRIPT.with_name("vm.py"))
-vm = importlib.util.module_from_spec(SPEC)
-SPEC.loader.exec_module(vm)
+from vm.workflow import vm
+
+SCRIPT = vm.VM / "workflow/guest-configure.sh"
 
 
 class Settings(unittest.TestCase):
     def setUp(self):
-        temp = tempfile.TemporaryDirectory()
-        self.addCleanup(temp.cleanup)
-        self.src = Path(temp.name) / "root"
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.src = root / "archive"
         self.src.mkdir()
-        self.etc = Path(temp.name) / "etc"
+        self.etc = root / "etc"
         self.portage = self.etc / "portage"
         (self.portage / "profile").mkdir(parents=True)
         self.conf = self.portage / "make.conf"
@@ -103,9 +100,7 @@ class Settings(unittest.TestCase):
 
 class ProfileRepair(unittest.TestCase):
     def setUp(self):
-        self.temp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.temp.cleanup)
-        self.root = Path(self.temp.name)
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.link = self.root / "make.profile"
         self.target = self.root / "profiles/default/systemd"
         self.target.mkdir(parents=True)
@@ -132,24 +127,20 @@ class ProfileRepair(unittest.TestCase):
         self.assertEqual(backup.readlink(), old)
         self.assertEqual(self.link.resolve(), self.target)
 
-    def test_existing_file_and_directory_contents_are_backed_up(self):
-        for kind in ["file", "directory"]:
-            with self.subTest(kind=kind):
-                if kind == "file":
-                    self.link.write_text("original configuration")
-                else:
-                    self.link.mkdir()
-                    (self.link / "make.defaults").write_text("original configuration")
-                result = self.repair()
-                self.assertEqual(result.returncode, 0, result.stderr)
-                backup, = self.root.glob("make.profile.before-ebuild-dev.*")
-                contents = backup if kind == "file" else backup / "make.defaults"
-                self.assertEqual(contents.read_text(), "original configuration")
-                self.assertEqual(self.link.resolve(), self.target)
-                self.link.unlink()
-                contents.unlink()
-                if kind == "directory":
-                    backup.rmdir()
+    def test_existing_file_is_backed_up(self):
+        self.link.write_text("original configuration")
+        self.assertEqual(self.repair().returncode, 0)
+        backup, = self.root.glob("make.profile.before-ebuild-dev.*")
+        self.assertEqual(backup.read_text(), "original configuration")
+        self.assertEqual(self.link.resolve(), self.target)
+
+    def test_existing_directory_is_backed_up(self):
+        self.link.mkdir()
+        (self.link / "make.defaults").write_text("original configuration")
+        self.assertEqual(self.repair().returncode, 0)
+        backup, = self.root.glob("make.profile.before-ebuild-dev.*")
+        self.assertEqual((backup / "make.defaults").read_text(), "original configuration")
+        self.assertEqual(self.link.resolve(), self.target)
 
     def test_missing_fallback_does_not_modify_existing_configuration(self):
         self.target.rmdir()
@@ -159,7 +150,3 @@ class ProfileRepair(unittest.TestCase):
         self.assertIn("Profile does not exist", result.stderr)
         self.assertEqual(self.link.read_text(), "original configuration")
         self.assertEqual(list(self.root.glob("make.profile.before-ebuild-dev.*")), [])
-
-
-if __name__ == "__main__":
-    unittest.main()

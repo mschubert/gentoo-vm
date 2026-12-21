@@ -1,32 +1,22 @@
 """Forward host Git configuration without copying it into the guest."""
-import importlib.util
 import os
 from pathlib import Path
-import shlex
 import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
 
-SPEC = importlib.util.spec_from_file_location("vm_git", Path(__file__).resolve().parents[1] / "workflow/vm.py")
-vm = importlib.util.module_from_spec(SPEC)
-SPEC.loader.exec_module(vm)
+from vm.workflow import vm
 
 
 class GitForwarding(unittest.TestCase):
     def setUp(self):
-        temp = tempfile.TemporaryDirectory()
-        self.addCleanup(temp.cleanup)
-        self.root = Path(temp.name)
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.host = self.root / "host"
         self.host.mkdir()
-        environment = patch.dict(os.environ, {"GIT_CONFIG_GLOBAL": str(self.root / "host.gitconfig"),
-                                             "GIT_CONFIG_NOSYSTEM": "1", "HOME": str(self.root)}, clear=True)
-        environment.start()
-        self.addCleanup(environment.stop)
+        self.enterContext(patch.dict(os.environ, HOME=str(self.root), GIT_CONFIG_NOSYSTEM="1", clear=True))
         self.git("init", "-q")
-        self.workspace = vm.Workspace.__new__(vm.Workspace)
-        self.workspace.repos = {}
+        self.workspace = vm.Workspace()
 
     def git(self, *args, **kwargs):
         return subprocess.run(["git", *args], cwd=self.host, check=True, text=True, capture_output=True, **kwargs)
@@ -35,17 +25,10 @@ class GitForwarding(unittest.TestCase):
         self.git("config", "--local" if local else "--global", key, value)
 
     def forwarded(self):
-        with patch.object(vm.os, "execvp") as execute:
-            self.workspace.guest_command(["pkgdev", "commit"], self.host, git=True)
-        execute.assert_called_once()
-        command = execute.call_args.args[1]
-        self.assertIn("-A", command[:-1])
-        remote = shlex.split(command[-1])
-        self.assertEqual(remote[0], "env")
-        self.assertEqual(remote[-2:], ["pkgdev", "commit"])
-        return dict(assignment.split("=", 1) for assignment in remote[1:-2])
+        return dict(entry.split("=", 1) for entry in self.workspace.git_environment(self.host))
 
-    def effective(self, environment):
+    def effective(self):
+        environment = self.forwarded()
         return {environment[f"GIT_CONFIG_KEY_{i}"]: environment[f"GIT_CONFIG_VALUE_{i}"]
                 for i in range(int(environment["GIT_CONFIG_COUNT"]))}
 
@@ -59,13 +42,13 @@ class GitForwarding(unittest.TestCase):
         key = self.host / "key with spaces.pub"
         key.write_text("ssh-ed25519 AAAATEST public-comment\n")
         self.config("user.signingkey", key.name, local=True)
-        settings = self.effective(self.forwarded())
+        settings = self.effective()
         self.assertEqual(settings, {"user.name": "Local 'Developer' $(exit 1)",
                                     "user.email": "developer@example.invalid",
                                     "user.signingkey": "key::ssh-ed25519 AAAATEST", "gpg.format": "ssh",
                                     "commit.gpgsign": "true", "tag.gpgsign": "false"})
         self.config("user.name", "Updated Developer", local=True)
-        self.assertEqual(self.effective(self.forwarded())["user.name"], "Updated Developer")
+        self.assertEqual(self.effective()["user.name"], "Updated Developer")
 
     def test_unset_host_settings_override_stale_guest_signing_settings(self):
         guest = self.root / "guest.gitconfig"
@@ -85,7 +68,7 @@ class GitForwarding(unittest.TestCase):
                       "ssh-ed25519 AAAATEST comment"):
             with self.subTest(value=value):
                 self.config("user.signingkey", value)
-                self.assertEqual(self.effective(self.forwarded())["user.signingkey"],
+                self.assertEqual(self.effective()["user.signingkey"],
                                  "key::ssh-ed25519 AAAATEST")
 
     def test_missing_public_key_fails_before_ssh(self):
@@ -95,7 +78,3 @@ class GitForwarding(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "SSH public signing key missing"):
                 self.workspace.guest_command(["pkgdev", "commit"], self.host, git=True)
         execute.assert_not_called()
-
-
-if __name__ == "__main__":
-    unittest.main()

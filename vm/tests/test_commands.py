@@ -1,5 +1,4 @@
 """Command forwarding and stopped-VM behavior without starting a guest."""
-import importlib.util
 import io
 import os
 from pathlib import Path
@@ -9,31 +8,26 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-ROOT = Path(__file__).resolve().parents[2]
-SPEC = importlib.util.spec_from_file_location("vm_commands", ROOT / "vm/workflow/vm.py")
-vm = importlib.util.module_from_spec(SPEC)
-SPEC.loader.exec_module(vm)
+from vm.workflow import vm
 
 
 class GuestCommand(unittest.TestCase):
     def setUp(self):
-        self.workspace = vm.Workspace.__new__(vm.Workspace)
-        environment = patch.dict(os.environ, clear=True)
-        environment.start()
-        self.addCleanup(environment.stop)
-        self.workspace.repos = {}
+        self.workspace = vm.Workspace()
+        self.enterContext(patch.dict(os.environ, clear=True))
+        self.execute = self.enterContext(patch.object(os, "execvp"))
 
     def test_guest_commands_and_status_bypass_management_lock(self):
         with patch.object(vm, "Workspace", return_value=self.workspace), \
              patch.object(vm.os, "chdir"), patch.object(vm.fcntl, "flock") as lock, \
              patch.object(self.workspace, "pid") as pid, patch.object(self.workspace, "start") as start, \
              patch.object(self.workspace, "ssh_config") as write_config, \
-             patch.object(self.workspace, "status") as status, patch.object(vm.os, "execvp") as execute:
+             patch.object(self.workspace, "status") as status:
             with patch.object(vm.sys, "argv", ["gentoo-vm", "exec", "emerge", "--help"]):
                 vm.main()
             with patch.object(vm.sys, "argv", ["gentoo-vm", "status"]):
                 vm.main()
-            execute.assert_called_once()
+            self.execute.assert_called_once()
             pid.assert_not_called()
             start.assert_not_called()
             status.assert_called_once()
@@ -64,12 +58,12 @@ class GuestCommand(unittest.TestCase):
                 workspace.assert_not_called()
 
     def test_exec_preserves_tty_without_implicit_git_forwarding(self):
-        with patch.object(vm.os, "execvp") as execute, patch.object(self.workspace, "git_environment") as git, \
+        with patch.object(self.workspace, "git_environment") as git, \
              patch.object(vm.sys.stdin, "isatty", return_value=True), \
              patch.object(vm.sys.stdout, "isatty", return_value=True):
-            self.workspace.guest_command(["pkgdev", "commit"], ROOT)
+            self.workspace.guest_command(["pkgdev", "commit"], vm.ROOT)
             git.assert_not_called()
-            self.assertEqual(execute.call_args.args[1],
+            self.assertEqual(self.execute.call_args.args[1],
                              ["ssh", "-t", "-F", str(vm.VM / "ssh/config"), "gentoo-dev", "pkgdev commit"])
 
     def test_repository_directory_and_optional_ebuild_mapping(self):
@@ -89,12 +83,12 @@ class GuestCommand(unittest.TestCase):
                 (["cat", str(ebuild)], cwd, True, ["cat", mapped]),
                 (["ebuild", str(ebuild.relative_to(root)), "test"], root, True, ["ebuild", mapped, "test"]),
             ]
-            with patch.object(vm, "ROOT", root), patch.object(vm.os, "execvp") as execute:
+            with patch.object(vm, "ROOT", root):
                 for argv, invocation, translate, expected in cases:
                     with self.subTest(argv=argv):
                         self.workspace.guest_command(argv, invocation, map_ebuilds=translate)
                         prefix = ["cd", "--", guest, "&&", "exec"] if invocation == cwd else []
-                        self.assertEqual(shlex.split(execute.call_args.args[1][-1]), prefix + expected)
+                        self.assertEqual(shlex.split(self.execute.call_args.args[1][-1]), prefix + expected)
 
 
 class WrapperCommands(unittest.TestCase):
@@ -103,6 +97,7 @@ class WrapperCommands(unittest.TestCase):
             ssh = Path(directory) / "ssh"
             ssh.write_text('#!/bin/bash\nprintf "%s\\0" "$@"\nexit 42\n')
             ssh.chmod(0o755)
+            (Path(directory) / ".gitconfig").write_text("[user]\nname = Test 'Author' $(exit 1)\n")
             environment = {
                 "PATH": directory + os.pathsep + os.environ["PATH"],
                 "HOME": directory, "GIT_CONFIG_NOSYSTEM": "1",
@@ -111,11 +106,12 @@ class WrapperCommands(unittest.TestCase):
                 "NUMBA_NUM_THREADS": "5", "SECRET_TOKEN": "must not be forwarded",
             }
             arguments = ["--", "--git", "--map-ebuilds", "--help", "a b", "a; exit 1", "", "a'b"]
-            path = "sci/example.ebuild"
+            repo = next(iter(vm.Workspace().repos.values()))
+            path = (repo / "example.ebuild").relative_to(vm.ROOT)
             for name in ("ebuild", "emerge", "eselect", "pkgcheck", "pkgdev", "gentoo-vm"):
                 with self.subTest(name=name):
                     prefix = ["exec", "pkgdev"] if name == "gentoo-vm" else []
-                    result = subprocess.run([ROOT / "bin" / name, *prefix, *arguments, str(ROOT / path)],
+                    result = subprocess.run([vm.ROOT / "bin" / name, *prefix, *arguments, str(vm.ROOT / path)],
                                             cwd=directory, env=environment, stdin=subprocess.DEVNULL,
                                             capture_output=True, text=True)
                     self.assertEqual(result.returncode, 42, result.stderr)
@@ -126,16 +122,12 @@ class WrapperCommands(unittest.TestCase):
                     self.assertEqual(argv[:4], ["env", "FEATURES=test -network-sandbox", "USE=test $(exit 1)",
                                                 "MAKEOPTS=-j2"])
                     command = "pkgdev" if prefix else name
-                    expected_path = "/var/db/repos/" + path if name == "ebuild" else str(ROOT / path)
-                    expected = [command, *arguments, expected_path]
+                    expected_path = Path("/var/db/repos") / path if name == "ebuild" else vm.ROOT / path
+                    expected = [command, *arguments, str(expected_path)]
                     self.assertEqual(argv[-len(expected):], expected)
                     extra = argv[4:-len(expected)]
                     if name == "pkgdev":
-                        self.assertTrue(extra)
+                        self.assertIn("GIT_CONFIG_VALUE_0=Test 'Author' $(exit 1)", extra)
                         self.assertTrue(all(arg.startswith("GIT_CONFIG_") for arg in extra))
                     else:
                         self.assertEqual(extra, [])
-
-
-if __name__ == "__main__":
-    unittest.main()
