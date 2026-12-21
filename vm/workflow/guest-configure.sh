@@ -100,9 +100,10 @@ install_settings() {
 }
 
 install_maintenance() {
-    local src=$1 etc=$2
+    local src=$1 root=${2%/}
+    install -Dm644 "$src/workflow/expire_builds.py" "$root/usr/local/libexec/ebuild-dev/expire_builds.py"
     # Skip cache cleanup if a missing checkout would make its downloads look obsolete
-    local unit="$etc/systemd/system/ebuild-dev-clean.service" name target
+    local unit="$root/etc/systemd/system/ebuild-dev-clean.service" name target
     install -Dm644 "$src/workflow/ebuild-dev-clean.service" "$unit"
     mkdir -p "$unit.d"
     {
@@ -168,7 +169,7 @@ main() {
         install_packages
     fi
     configure_git repositories
-    install_maintenance . /etc
+    install_maintenance . /
     systemctl enable ebuild-dev-clean.service
     systemctl enable --now fstrim.timer
 }

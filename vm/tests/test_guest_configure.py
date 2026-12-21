@@ -43,7 +43,9 @@ class Settings(unittest.TestCase):
     def test_weekly_cleanup_requires_all_exported_repositories(self):
         (self.src / "repositories").write_text("gentoo\t/var/db/repos/gentoo\nscience\t/var/db/repos/sci checkout\n")
         subprocess.run(["bash", "-c", 'source "$1"; install_maintenance "$2" "$3"',
-                        "maintenance-test", SCRIPT, self.src, self.etc], check=True)
+                        "maintenance-test", SCRIPT, self.src, self.etc.parent], check=True)
+        helper = self.etc.parent / "usr/local/libexec/ebuild-dev/expire_builds.py"
+        self.assertEqual(helper.read_bytes(), (vm.VM / "workflow/expire_builds.py").read_bytes())
         unit = self.etc / "systemd/system/ebuild-dev-clean.service"
         self.assertEqual(unit.read_bytes(), (vm.VM / "workflow" / unit.name).read_bytes())
         conditions = unit.parent / (unit.name + ".d/repositories.conf")

@@ -1,11 +1,12 @@
 [Unit]
-Description=Clean obsolete Portage downloads before TRIM
+Description=Clean inactive Portage builds and obsolete downloads before TRIM
 Before=fstrim.service
 
 [Service]
 Type=oneshot
 Nice=10
 TimeoutStartSec=30min
+ExecStart=-/usr/bin/python3 -I /usr/local/libexec/ebuild-dev/expire_builds.py
 ExecStart=-/usr/bin/eclean-pkg --time-limit=2w
 ExecStart=/usr/bin/eclean-dist --time-limit=2w --skip-vcs
 

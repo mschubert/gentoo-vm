@@ -119,11 +119,13 @@ profile. Valid profile links are preserved.
   `gentoo-vm trim` starts the VM if needed and trims the root filesystem immediately.
   For an optional sparse rewrite, stop the VM and run `gentoo-vm compact` with
   spare host disk space.
-- **Weekly cleanup.** Before scheduled TRIM, `ebuild-dev-clean.service` runs
-  Gentoolkit's `eclean-pkg` and `eclean-dist` on obsolete downloads. It protects
-  files modified in the last two weeks, skips VCS sources and requires all
-  repository mounts. On existing VMs, run `gentoo-vm configure` and update
-  `@ebuild-dev` if `app-portage/gentoolkit` is missing.
+- **Weekly cleanup.** Before scheduled TRIM, `ebuild-dev-clean.service` removes
+  unlocked build trees under `/var/tmp/portage` on the first weekly run after
+  seven days without modifications. Save any debug files you want to keep
+  elsewhere. Gentoolkit's `eclean-pkg` and `eclean-dist` remove obsolete downloads,
+  protecting files modified in the last two weeks and skipping VCS sources.
+  Cleanup requires all repository mounts. On existing VMs, run
+  `gentoo-vm configure` and update `@ebuild-dev` if `app-portage/gentoolkit` is missing.
 - **Startup.** Check `vm/state/console.log`. If a mount is missing, the VM stays
   running so you can run `gentoo-vm configure`. For a guest stuck in firmware,
   `gentoo-vm stop --force` sends SIGTERM to QEMU.
