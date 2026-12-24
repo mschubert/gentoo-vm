@@ -63,6 +63,7 @@ class Dashboard(unittest.TestCase):
         self.assertIn("&lt;bad&gt;", html)
         self.assertNotIn("javascript:", html)
         self.assertEqual(html.count('data-status="Review"'), 2)
+        self.assertEqual(html.count("Not scanned"), 2)
 
     def test_orders_by_package_name_across_categories_and_statuses(self):
         source = '<remote-id type="pypi">test</remote-id>'
@@ -115,8 +116,9 @@ class Dashboard(unittest.TestCase):
             self.assertIn(f'data-qa-rank="{rank}"', html)
             self.assertRegex(html, f'class="dot label {color}" title="[^"]*">{label}</span>')
         self.assertEqual(html.count(">Note</span>"), 2)
-        self.assertIn("Error · PackageIssue\n&lt;bad&gt;", html)
-        self.assertIn("Warning · VersionIssue (1.10)\nversion warning", html)
+        self.assertIn('title="No pkgcheck findings">Clean</span>', html)
+        self.assertIn('title="Error · PackageIssue\n&lt;bad&gt;\n\n'
+                      'Warning · VersionIssue (1.10)\nversion warning">Error</span>', html)
         self.assertIn("Style · StyleIssue\nstyle note", html)
         self.assertIn("Info · InfoIssue\ninfo note", html)
         self.assertNotIn("<details>", html)

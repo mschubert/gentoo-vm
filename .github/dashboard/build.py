@@ -79,6 +79,18 @@ def classify(packaged, upstream):
     return ("Outdated" if local < remote else "Current"), ""
 
 
+def qa_summary(findings):
+    if not findings:
+        return 0, "No pkgcheck findings"
+    findings.sort(key=lambda f: (-QA_RANKS[f.level], f.name, getattr(f, "version", "") or ""))
+    messages = []
+    for finding in findings:
+        version = getattr(finding, "version", None)
+        suffix = f" ({version})" if version else ""
+        messages.append(f"{finding.level.capitalize()} · {finding.name}{suffix}\n{finding.desc}")
+    return QA_RANKS[findings[0].level], "\n\n".join(messages)
+
+
 def pkgcheck_results(overlay, gentoo, rows):
     """Scan selected packages using pkgcheck's Python API."""
     findings = {row["atom"]: [] for row in rows}
@@ -93,13 +105,8 @@ def pkgcheck_results(overlay, gentoo, rows):
         for result in scan(["--repo", "science", "--", *findings], base_args=["--config", str(config)]):
             atom = f"{getattr(result, 'category', '')}/{getattr(result, 'package', '')}"
             if atom in findings:
-                findings[atom].append(dict(
-                    version=getattr(result, "version", ""), level=result.level,
-                    name=result.name, description=result.desc,
-                ))
-    for results in findings.values():
-        results.sort(key=lambda result: (-QA_RANKS[result["level"]], result["name"], result["version"]))
-    return findings
+                findings[atom].append(result)
+        return {atom: qa_summary(results) for atom, results in findings.items()}
 
 
 def build(overlay, output, gentoo=None):
@@ -118,16 +125,7 @@ def build(overlay, output, gentoo=None):
         row["status"], row["reason"] = classify(row["packaged"], row["upstream"])
         if not row["source"]:
             row["reason"] = "No supported upstream ID"
-        findings = qa.get(row["atom"])
-        if findings is None:
-            row["qa_rank"] = None
-        else:
-            row["qa_rank"] = max((QA_RANKS[finding["level"]] for finding in findings), default=0)
-            messages = []
-            for finding in findings:
-                version = f" ({finding['version']})" if finding["version"] else ""
-                messages.append(f"{finding['level'].capitalize()} · {finding['name']}{version}\n{finding['description']}")
-            row["qa_title"] = "\n\n".join(messages) or "No pkgcheck findings"
+        row["qa_rank"], row["qa_title"] = qa.get(row["atom"], (None, ""))
 
     rows.sort(key=lambda row: (row["atom"].split("/")[1].casefold(), row["atom"]))
     counts = Counter(row["status"] for row in rows)
