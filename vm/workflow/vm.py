@@ -87,6 +87,14 @@ def guest_repo_path(path):
     return Path("/var/db/repos") / path.relative_to(ROOT)
 
 
+def git_config_env(settings):
+    # Command-scope Git settings also reach child processes
+    environment = [f"GIT_CONFIG_COUNT={len(settings)}"]
+    for index, (key, value) in enumerate(settings.items()):
+        environment.extend((f"GIT_CONFIG_KEY_{index}={key}", f"GIT_CONFIG_VALUE_{index}={value}"))
+    return environment
+
+
 @contextmanager
 def console_output(from_start=False):
     console = STATE / "console.log"
@@ -338,7 +346,6 @@ class Workspace:
         os.execvp(args[0], [*args, remote])
 
     def git_environment(self, directory):
-        # Command-scope Git settings also reach child processes
         # Defaults prevent stale guest settings from changing host signing policy.
         settings = {"user.name": "", "user.email": "", "user.signingkey": "",
                     "gpg.format": "openpgp", "commit.gpgsign": "false", "tag.gpgsign": "false"}
@@ -369,10 +376,7 @@ class Workspace:
             if len(fields) < 2 or not fields[0].startswith(("ssh-", "ecdsa-", "sk-")):
                 raise RuntimeError("Expected an SSH public signing key")
             settings["user.signingkey"] = "key::" + " ".join(fields[:2])
-        environment = [f"GIT_CONFIG_COUNT={len(settings)}"]
-        for index, (key, value) in enumerate(settings.items()):
-            environment.extend((f"GIT_CONFIG_KEY_{index}={key}", f"GIT_CONFIG_VALUE_{index}={value}"))
-        return environment
+        return git_config_env(settings)
 
     def repository_configuration(self):
         modules = configparser.ConfigParser(interpolation=None)
@@ -381,8 +385,10 @@ class Workspace:
         result = "[DEFAULT]\nmain-repo = gentoo\n\n"
         # Native Portage Git sync must not reset development trees or create
         # merge commits. Public GitHub fetches don't need host SSH credentials.
-        git_env = ("GIT_CONFIG_COUNT=2 GIT_CONFIG_KEY_0=merge.ff GIT_CONFIG_VALUE_0=only "
-                   "GIT_CONFIG_KEY_1=url.https://github.com/.insteadOf GIT_CONFIG_VALUE_1=git@github.com:")
+        git_env = shlex.join(git_config_env({
+            "merge.ff": "only",
+            "url.https://github.com/.insteadOf": "git@github.com:",
+        }))
         for name, repo in self.repos.items():
             relative = repo.relative_to(ROOT).as_posix()
             if relative not in urls:

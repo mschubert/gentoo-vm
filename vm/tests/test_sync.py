@@ -55,7 +55,8 @@ class NativeSync(unittest.TestCase):
         self.assertEqual(repo["auto-sync"], "yes")
         self.assertEqual(repo["volatile"], "yes")
         self.assertEqual(repo["sync-depth"], "0")
-        self.assertEqual(self.sync_env["GIT_CONFIG_VALUE_0"], "only")
+        url = self.git("-C", self.checkout, "ls-remote", "--get-url", "git@github.com:gentoo/sci.git", env=self.sync_env)
+        self.assertEqual(url.stdout.strip(), "https://github.com/gentoo/sci.git")
 
     def test_attaching_detached_head_preserves_staged_and_unstaged_changes(self):
         before = self.git("-C", self.checkout, "rev-parse", "HEAD").stdout
