@@ -1,4 +1,2 @@
-#!/bin/bash
-set -euo pipefail
-script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
-exec python "$script_dir/../vm/workflow/vm.py" "$@"
+#!/bin/sh
+exec python "$(dirname -- "$0")/../vm/workflow/vm.py" "$@"

@@ -1,4 +1,2 @@
-#!/bin/bash
-set -euo pipefail
-script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
-exec "$script_dir/gentoo-vm" exec pkgcheck "$@"
+#!/bin/sh
+exec "$(dirname -- "$0")/gentoo-vm" exec pkgcheck "$@"
