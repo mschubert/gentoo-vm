@@ -23,10 +23,8 @@ class GuestCommand(unittest.TestCase):
              patch.object(self.workspace, "pid") as pid, patch.object(self.workspace, "start") as start, \
              patch.object(self.workspace, "ssh_config") as write_config, \
              patch.object(self.workspace, "status") as status:
-            with patch.object(vm.sys, "argv", ["gentoo-vm", "exec", "emerge", "--help"]):
-                vm.main()
-            with patch.object(vm.sys, "argv", ["gentoo-vm", "status"]):
-                vm.main()
+            vm.main(["exec", "emerge", "--help"])
+            vm.main(["status"])
             self.execute.assert_called_once()
             pid.assert_not_called()
             start.assert_not_called()
@@ -42,18 +40,17 @@ class GuestCommand(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as state, patch.object(vm, "STATE", Path(state)), \
              patch.object(vm.os, "chdir"), patch.object(vm, "Workspace", return_value=self.workspace), \
-             patch.object(vm.sys, "argv", ["gentoo-vm", "start"]), \
              patch.object(self.workspace, "start", side_effect=check_lock) as start:
-            vm.main()
+            vm.main(["start"])
             start.assert_called_once()
 
     def test_invalid_commands_are_rejected(self):
         for args in (["exec"], ["exec", "--git"], ["exec", "--map-ebuilds", "--"],
                      ["ebuild", "--help"], ["stop", "--foo"], ["start", "--git"]):
-            with self.subTest(args=args), patch.object(vm.sys, "argv", ["gentoo-vm", *args]), \
-                 patch.object(vm.sys, "stderr", new_callable=io.StringIO), patch.object(vm, "Workspace") as workspace:
+            with self.subTest(args=args), patch.object(vm.sys, "stderr", new_callable=io.StringIO), \
+                 patch.object(vm, "Workspace") as workspace:
                 with self.assertRaises(SystemExit) as error:
-                    vm.main()
+                    vm.main(args)
                 self.assertEqual(error.exception.code, 2)
                 workspace.assert_not_called()
 

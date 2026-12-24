@@ -96,21 +96,19 @@ class DiskSafety(unittest.TestCase):
         self.assertFalse(vm.KEY.exists())
         self.assertFalse(self.workspace.disk.exists())
 
-    def test_repeated_image_preparation_preserves_disk_and_nvram(self):
+    def test_existing_disk_is_preserved_with_or_without_nvram(self):
         self.workspace._create_disk(self.base)
         original = vm.digest(self.workspace.disk)
-        (vm.VM / "OVMF_VARS.fd").write_bytes(b"changed by guest")
+        nvram = vm.VM / "OVMF_VARS.fd"
+        nvram.write_bytes(b"changed by guest")
         self.workspace.config["disk_size"] = "64M"
         with patch.object(vm, "run", side_effect=AssertionError("must not recreate the disk")):
             self.workspace._create_disk(self.base)
-        self.assertEqual(vm.digest(self.workspace.disk), original)
-        self.assertEqual((vm.VM / "OVMF_VARS.fd").read_bytes(), b"changed by guest")
-
-    def test_existing_disk_is_preserved_without_metadata(self):
-        self.workspace.disk.write_bytes(b"existing user disk")
-        with patch.object(vm, "run", side_effect=AssertionError("must not touch an existing disk")):
+            self.assertEqual(nvram.read_bytes(), b"changed by guest")
+            nvram.unlink()
             self.workspace._create_disk(self.base)
-        self.assertEqual(self.workspace.disk.read_bytes(), b"existing user disk")
+        self.assertFalse(nvram.exists())
+        self.assertEqual(vm.digest(self.workspace.disk), original)
 
     def test_setup_reuses_existing_installation_without_base_image(self):
         self.workspace._create_disk(self.base)

@@ -477,7 +477,7 @@ tar --no-same-owner -xf -
             run(["qemu-img", "info", self.disk])
 
 
-def main():
+def main(argv=None):
     parser = argparse.ArgumentParser(prog="gentoo-vm", description=__doc__)
     actions = parser.add_subparsers(dest="action", required=True)
     for action in ("setup", "start", "configure", "trim", "compact", "status"):
@@ -489,7 +489,7 @@ def main():
     execute.add_argument("--git", action="store_true", help="forward Git identity, signing settings and SSH agent")
     execute.add_argument("--map-ebuilds", action="store_true", help="translate host .ebuild paths to guest paths")
     execute.add_argument("argv", nargs=argparse.REMAINDER, metavar="COMMAND", help="guest command and arguments")
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     if args.action == "exec":
         if args.argv[:1] == ["--"]:
             args.argv = args.argv[1:]
