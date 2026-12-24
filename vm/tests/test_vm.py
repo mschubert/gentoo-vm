@@ -42,15 +42,19 @@ class DiskSafety(unittest.TestCase):
 
     def test_fresh_setup_downloads_and_prepares_boot_resources(self):
         self.base.unlink()
-        with patch.object(self.workspace, "_create_seed") as seed, \
-             patch.object(self.workspace, "start") as start, \
+        with patch.object(self.workspace, "start") as start, \
              patch.object(self.workspace, "configure") as configure:
             self.workspace.setup()
         configure.assert_called_once_with(setup=True)
         self.assertEqual(vm.digest(self.base), vm.digest(self.upstream))
         self.assertTrue(vm.KEY.is_file())
-        self.assertTrue(vm.KEY.with_suffix(".pub").is_file())
-        seed.assert_called_once()
+        seed = vm.VM / "seed.img"
+        self.assertEqual(seed.stat().st_size, 4 * 1024 * 1024)
+        self.assertIn(b"CIDATA", subprocess.check_output(["mlabel", "-i", seed, "-s", "::"]))
+        metadata = yaml.safe_load(subprocess.check_output(["mtype", "-i", seed, "::meta-data"]))
+        data = yaml.safe_load(subprocess.check_output(["mtype", "-i", seed, "::user-data"]))
+        self.assertEqual(metadata["instance-id"], "ebuild-dev")
+        self.assertEqual(data["users"][0]["ssh_authorized_keys"], [vm.KEY.with_suffix(".pub").read_text().strip()])
         self.assertTrue(self.workspace.disk.is_file())
         self.assertEqual((vm.VM / "OVMF_VARS.fd").read_bytes(), self.vars.read_bytes())
         start.assert_called_once_with(check_mounts=False)

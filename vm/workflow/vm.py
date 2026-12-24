@@ -201,9 +201,7 @@ class Workspace:
             metadata.write_text(yaml.safe_dump({
                 "instance-id": "ebuild-dev", "local-hostname": "gentoo-dev"}))
         temporary = VM / "seed.img.tmp"
-        with temporary.open("wb") as handle:
-            handle.truncate(4 * 1024 * 1024)
-        run(["mkfs.vfat", "-n", "CIDATA", temporary], stdout=subprocess.DEVNULL)
+        run(["mformat", "-i", temporary, "-C", "-T", "8192", "-v", "CIDATA", "::"])
         run(["mcopy", "-i", temporary, directory / "user-data", directory / "meta-data", "::"])
         temporary.replace(VM / "seed.img")
 
