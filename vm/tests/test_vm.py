@@ -161,11 +161,13 @@ class DiskSafety(unittest.TestCase):
              patch.object(self.workspace, "wait_for_ssh"), patch.object(self.workspace, "ssh") as ssh:
             self.workspace.start()
         script = ssh.call_args.args[0].replace("/etc/portage/.ebuild-dev-configured", str(vm.KEY))
-        result = subprocess.run(["bash", "-c", 'mountpoint() { [[ $2 == /var/db/repos/.git/modules ]]; }; ' + script],
-                                text=True, capture_output=True)
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn("/var/db/repos/science checkout", result.stderr)
-        self.assertIn("gentoo-vm configure", result.stderr)
+        for missing in ("/var/db/repos/science checkout", "/var/db/repos/.git/modules"):
+            with self.subTest(missing=missing):
+                result = subprocess.run(["bash", "-c", 'mountpoint() { [[ $2 != "$missing" ]]; }; ' + script],
+                                        env={"missing": missing}, text=True, capture_output=True)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(missing, result.stderr)
+                self.assertIn("gentoo-vm configure", result.stderr)
 
     def test_corrupt_download_is_rejected_before_creating_disk(self):
         partial = self.base.with_suffix(".qcow2.part")

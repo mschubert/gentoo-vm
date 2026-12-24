@@ -232,6 +232,12 @@ class Workspace:
             f"Cannot verify recorded QEMU PID {recorded!r}. Run VM management from the host terminal. "
             f"If QEMU has exited, remove the stale PID file: {pidfile}")
 
+    def shares(self):
+        for name, repo in self.repos.items():
+            yield f"repo_{name}", repo
+        if self.repos:
+            yield "git_metadata", ROOT / ".git/modules"
+
     def qemu_args(self):
         args = ["qemu-system-x86_64", "-name", "gentoo-ebuild-dev", "-machine", "q35",
                 "-accel", "kvm", "-cpu", "host",
@@ -246,12 +252,9 @@ class Workspace:
                 "-device", "virtio-blk-pci,drive=seed",
                 "-drive", f"file={self.escape(self.config['firmware_code'])},if=pflash,format=raw,unit=0,readonly=on",
                 "-drive", f"file={self.escape(VM / 'OVMF_VARS.fd')},if=pflash,format=raw,unit=1"]
-        for name, repo in self.repos.items():
-            args += ["-fsdev", f"local,id=repo_{name},path={self.escape(repo)},security_model=none",
-                     "-device", f"virtio-9p-pci,fsdev=repo_{name},mount_tag=repo_{name}"]
-        if self.repos:
-            args += ["-fsdev", f"local,id=git_metadata,path={self.escape(ROOT / '.git/modules')},security_model=none",
-                     "-device", "virtio-9p-pci,fsdev=git_metadata,mount_tag=git_metadata"]
+        for tag, path in self.shares():
+            args += ["-fsdev", f"local,id={tag},path={self.escape(path)},security_model=none",
+                     "-device", f"virtio-9p-pci,fsdev={tag},mount_tag={tag}"]
         return args
 
     @staticmethod
@@ -278,9 +281,9 @@ class Workspace:
         with console_output(from_start=not running):
             self.wait_for_ssh()
         if check_mounts and self.repos:
-            paths = ["/var/db/repos/.git/modules", *(guest_repo_path(repo) for repo in self.repos.values())]
+            paths = shlex.join(str(guest_repo_path(path)) for _, path in self.shares())
             self.ssh("if test -f /etc/portage/.ebuild-dev-configured; then "
-                     f"for path in {shlex.join(map(str, paths))}; do "
+                     f"for path in {paths}; do "
                      'mountpoint -q "$path" || { echo "Missing mount $path; run gentoo-vm configure" >&2; exit 1; }; '
                      "done; fi")
 
