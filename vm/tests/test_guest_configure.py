@@ -97,11 +97,9 @@ class Settings(unittest.TestCase):
         fragment = self.portage / "ebuild-dev.conf"
         self.assertEqual(self.conf.read_text(), f'USE="local"\n\nsource {fragment}\n')
         self.assertEqual(fragment.read_bytes(), (vm.VM / "portage/make.conf").read_bytes())
-        self.assertEqual((mask / "00-local").read_text(), "custom_mask\n")
-        for path, source in [("portage/profile/use.mask/90-ebuild-dev", "portage/profile/use.mask"),
-                             ("python-exec/python-exec.conf", "python-exec/python-exec.conf"),
-                             ("portage/sets/ebuild-dev", "portage/sets/ebuild-dev")]:
-            self.assertEqual(installed[Path(path)], (vm.VM / source).read_bytes())
+        self.assertEqual(mask.read_text(), "custom_mask\n")
+        for path in ("python-exec/python-exec.conf", "portage/sets/ebuild-dev"):
+            self.assertEqual(installed[Path(path)], (vm.VM / path).read_bytes())
         (self.src / "portage/make.conf").write_text("OMP_NUM_THREADS=2\n")
         self.install()
         self.assertEqual(fragment.read_text(), "OMP_NUM_THREADS=2\n")
@@ -112,6 +110,19 @@ class Settings(unittest.TestCase):
         self.assertEqual(self.install(), self.install())
         self.assertEqual((self.conf / "00-local").read_text(), 'USE="local"\n')
         self.assertEqual((self.conf / "90-ebuild-dev").read_bytes(), (vm.VM / "portage/make.conf").read_bytes())
+
+    def test_only_the_original_python_unmask_is_removed(self):
+        mask = self.portage / "profile/use.mask"
+        mask.mkdir()
+        (mask / "00-local").write_text("custom_mask\n")
+        old = mask / "90-ebuild-dev"
+        old.write_text("-python_targets_python3_15\n")
+        self.assertEqual(self.install(), self.install())
+        self.assertFalse(old.exists())
+        self.assertEqual((mask / "00-local").read_text(), "custom_mask\n")
+        old.write_text("-python_targets_python3_15\nlocal_edit\n")
+        self.install()
+        self.assertEqual(old.read_text(), "-python_targets_python3_15\nlocal_edit\n")
 
 
 class ProfileRepair(unittest.TestCase):

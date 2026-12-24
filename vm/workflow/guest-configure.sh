@@ -75,8 +75,8 @@ ensure_tracking_branch() {
 }
 
 install_settings() {
-    local src=$1 etc=$2 original
-    local conf="$etc/portage/make.conf" mask="$etc/portage/profile/use.mask"
+    local src=$1 etc=$2
+    local conf="$etc/portage/make.conf"
     local fragment="$etc/portage/ebuild-dev.conf"
     if [[ -d $conf ]]; then
         install -m644 "$src/portage/make.conf" "$conf/90-ebuild-dev"
@@ -87,14 +87,11 @@ install_settings() {
         fi
     fi
 
-    # Portage accepts a directory here. Preserve any existing local masks.
-    if [[ -f $mask ]]; then
-        original="$mask.before-ebuild-dev.$(date +%s%N)"
-        mv -- "$mask" "$original"
-        mkdir "$mask"
-        mv -- "$original" "$mask/00-local"
+    # Remove only the unmodified fragment installed by earlier versions
+    local mask="$etc/portage/profile/use.mask/90-ebuild-dev"
+    if [[ -f $mask && ! -L $mask ]] && cmp -s "$mask" - <<< '-python_targets_python3_15'; then
+        rm -- "$mask"
     fi
-    install -Dm644 "$src/portage/profile/use.mask" "$mask/90-ebuild-dev"
     install -Dm644 "$src/python-exec/python-exec.conf" "$etc/python-exec/python-exec.conf"
     install -Dm644 "$src/portage/sets/ebuild-dev" "$etc/portage/sets/ebuild-dev"
 }

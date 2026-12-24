@@ -103,7 +103,7 @@ Git. Private keys stay on the host.
 | Changed | How to apply |
 | --- | --- |
 | [Development package set](vm/portage/sets/ebuild-dev) | Run `gentoo-vm configure`, then update `@world`. Removing an atom leaves installed packages in place. |
-| [Build settings](vm/portage/make.conf), [profile masks](vm/portage/profile/use.mask) or [Python interpreter order](vm/python-exec/python-exec.conf) | Run `gentoo-vm configure`. |
+| [Build settings](vm/portage/make.conf) or [Python interpreter order](vm/python-exec/python-exec.conf) | Run `gentoo-vm configure`. |
 | CPU, memory, SSH port or firmware code | Stop and start the VM. |
 | Repository exports | Stop and start the VM, then run `gentoo-vm configure`. |
 | Disk size or firmware variables template | These apply only to new disks. |
